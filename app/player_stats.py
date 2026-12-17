@@ -16,6 +16,7 @@ import pandas as pd
 from app.match import Match
 
 WINDOW_S = 600.0
+MIN_BASE = 2.0   # events per 10 min needed before quoting "x usual"
 
 # Category -> predicate on (Type, Subtype). Subtypes are upper-case strings or "".
 CATEGORIES = {
@@ -80,24 +81,34 @@ def player_stats(match: Match, label: str, t: float, window: float = WINDOW_S) -
         before = int((hits & ~recent_mask).sum())
         per10_recent = recent / mins_recent * 10
         per10_before = before / mins_before * 10 if mins_before >= 10 else None
-        ratio = round(per10_recent / per10_before, 1) if per10_before else None
+        # A multiplier on a tiny baseline exaggerates (1 pass -> "11x usual"), so only give
+        # one when the player's usual rate is at least MIN_BASE events per 10 minutes.
+        ratio = round(per10_recent / per10_before, 1) if per10_before and per10_before >= MIN_BASE else None
         stats[name] = {
             "last_10_min": recent,
             "usual_per_10_min": round(per10_before, 1) if per10_before is not None else None,
             "times_usual": ratio,
         }
-    standouts = sorted(
-        [(k, v) for k, v in stats.items() if v["last_10_min"] >= 2 and (v["times_usual"] or 0) >= 1.8],
-        key=lambda kv: -(kv[1]["times_usual"] or 0),
-    )[:3]
+    def jump(v):   # how unusual is the last 10 minutes?
+        if v["times_usual"] is not None:
+            return v["times_usual"] if v["last_10_min"] >= 2 and v["times_usual"] >= 1.8 else 0
+        u = v["usual_per_10_min"]
+        return 1.8 if u is not None and v["last_10_min"] >= 3 and v["last_10_min"] >= u + 2 else 0
+
+    def describe(k, v):
+        if v["times_usual"] is not None:
+            return f"{k}: {v['last_10_min']} in the last 10 min, about {v['times_usual']}x usual"
+        return f"{k}: {v['last_10_min']} in the last 10 min, usually about {v['usual_per_10_min']}"
+
+    standouts = sorted([(k, v) for k, v in stats.items() if jump(v)], key=lambda kv: -jump(kv[1]))[:3]
     return {
         "player": label,
         "on_pitch": True,
         "minutes_on_pitch": round(mins_recent + mins_before, 1),
         "window_minutes": round(mins_recent, 1),
         "events": stats,
-        "standouts": [f"{k}: {v['last_10_min']} in the last 10 min, about {v['times_usual']}x usual" for k, v in standouts],
-        "note": "Counts come from the Metrica event feed; 'usual' is this player's own rate earlier in the match.",
+        "standouts": [describe(k, v) for k, v in standouts],
+        "note": "Counts come from the Metrica event feed; 'usual' is this player's own rate per 10 minutes earlier in the match. No multiplier is given when the usual rate is below 2 per 10 minutes.",
     }
 
 

@@ -56,7 +56,7 @@ uv run uvicorn app.main:app --reload
 ## Demo path
 
 Open `http://localhost:8000/?t=1500` (starts the replay at 25'):
-1. Ask "Why is our left side exposed?" then "Should the manager make a change?" (runs Modal).
+1. Ask "Which side are we exposed on?" then "Should the manager make a change?" (runs Modal).
 2. Lock "Who is the next Home player to come off?" on the most tired player.
 3. Press +5′ twice: Home 1 comes off at 31′, the card resolves and the league updates.
 4. In "Your own what-if", run a preset in the Modal Sandbox; then run "Try to escape the sandbox" to show the network is blocked.

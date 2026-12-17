@@ -65,6 +65,7 @@ class Predict(BaseModel):
     card_id: str = ""
     choice: str = ""
     text: str = ""
+    quote_id: str = ""
 
 
 @app.get("/")
@@ -206,12 +207,46 @@ def what_if(sid: str, req: WhatIf):
     return out
 
 
+@app.post("/api/session/{sid}/odds")
+def odds(sid: str, req: Predict):
+    """Price the fan's own prediction on Modal before they lock it. Returns a quote they must confirm."""
+    s = _session(sid)
+    m = get_match()
+    t = _now_t(s)
+    try:
+        card, choice = league.parse_free(m, t, req.text[:300])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    with langfuse.start_as_current_observation(
+        as_type="agent", name="prediction-odds", input={"fan_words": req.text, "question": card["question"]},
+    ) as root, propagate_attributes(
+        user_id=s["user_id"], session_id=sid, trace_name="prediction-odds", tags=["prediction", "odds", card["card_id"], MATCH_ID],
+        metadata={"match_id": MATCH_ID, "replay_t": str(round(t, 1))},
+    ):
+        with langfuse.start_as_current_observation(as_type="tool", name="modal-odds", input={"card": card["card_id"], "choice": choice}) as tool:
+            q = league.price(m, t, card, choice)
+            tool.update(output={k: v for k, v in q.items() if k != "sim"}, metadata={"sim": q["sim"]})
+        trace_id = langfuse.get_current_trace_id()
+        root.update(output={"p": q["p"], "points": q["points"], "source": q["source"]})
+    langfuse.flush()
+    qid = uuid.uuid4().hex[:10]
+    s["quote"] = {"id": qid, "card": {**card, "points": q["points"]}, "choice": choice, "text": req.text}
+    return {"quote_id": qid, "question": card["question"], "choice": choice, "p": q["p"], "points": q["points"],
+            "source": q["source"], "horizon_min": q["horizon_min"], "rule": card["rule"], "trace_url": trace_url(trace_id)}
+
+
 @app.post("/api/session/{sid}/predict")
 def predict(sid: str, req: Predict):
     s = _session(sid)
     m = get_match()
     t = _now_t(s)                        # lock time = server replay time, not client time
-    if req.text.strip():
+    quote = s.get("quote") if req.quote_id else None
+    if req.quote_id:
+        if not quote or quote["id"] != req.quote_id:
+            raise HTTPException(400, "those odds have expired, ask again")
+        card, s["quote"] = quote["card"], None
+        req = Predict(card_id=card["card_id"], choice=quote["choice"], text=quote["text"])
+    elif req.text.strip():
         try:
             card, choice = league.parse_free(m, t, req.text[:300])
         except ValueError as e:

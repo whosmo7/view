@@ -245,3 +245,54 @@ def leaderboard(session_id: str) -> list[dict]:
             WHERE u.seeded_points > 0 OR p.id IS NOT NULL
             GROUP BY u.user_id ORDER BY points DESC""", (session_id,)).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------- odds: price a free prediction on Modal before the fan locks it ----------
+def price(match: Match, t: float, card: dict, choice: str) -> dict:
+    """Probability the prediction lands, from Modal GPU rollouts of the rest of the window. Never raises."""
+    from app.scenarios import build_scenarios, run_on_modal
+
+    kind = card["card_id"]
+    end = card["t_resolve"] if card["t_resolve"] else match.duration
+    horizon = max(1, min(50, round((end - t) / 60)))
+    sim_kinds = {"goal", "next_shot", "player_shot", "winner", "final_score"}
+    p, source, sim = None, "estimate", None
+    if kind in sim_kinds:
+        _, scen = build_scenarios(match, t, "Home")
+        base = {**scen[0], "horizon_min": horizon, "name": "odds", "label": card["question"]}
+        r = run_on_modal([base])
+        if r["ok"]:
+            sim = r["results"][0]
+            source = "modal"
+            hg, ag, hs, as_ = sim["p_team_goal"], sim["p_opp_goal"], sim["p_team_shot"], sim["p_opp_shot"]
+            sc = match.score(t)
+            if kind == "goal":
+                p = {"Home": hg, "Away": ag, "Either team": 1 - (1 - hg) * (1 - ag), "No goal": (1 - hg) * (1 - ag)}[choice]
+            elif kind == "next_shot":
+                none = (1 - hs) * (1 - as_)
+                share = hs / (hs + as_) if hs + as_ else 0.5
+                p = {"Home": (1 - none) * share, "Away": (1 - none) * (1 - share), "No shot": none}[choice]
+            elif kind == "player_shot":
+                p = hs * 0.18          # roughly one outfield player's share of his team's shots
+            elif kind in ("winner", "final_score"):
+                lead = sc["Home"] - sc["Away"]
+                # chance each side scores at least once more; a second goal is rarer still
+                hold = (1 - hg) * (1 - ag)
+                if kind == "final_score":
+                    h, a = (int(x) for x in choice.split("–"))
+                    dh, da = h - sc["Home"], a - sc["Away"]
+                    if dh < 0 or da < 0:
+                        p = 0.0
+                    else:
+                        p = (hold if dh == 0 and da == 0 else (hg ** dh) * (ag ** da) * (1 - hg) * (1 - ag))
+                else:
+                    home_w = (1 if lead > 0 else 0) * (1 - ag ** max(1, lead)) + (hg * (1 - ag) if lead == 0 else 0) + (hg ** (1 - lead) * (1 - ag) if lead < 0 else 0)
+                    away_w = (1 if lead < 0 else 0) * (1 - hg ** max(1, -lead)) + (ag * (1 - hg) if lead == 0 else 0) + (ag ** (1 + lead) * (1 - hg) if lead > 0 else 0)
+                    p = {"Home": home_w, "Away": away_w, "Draw": max(0.0, 1 - home_w - away_w)}[choice]
+    if p is None:   # not something the shot/goal simulator models: a plain base-rate estimate
+        p = {"card": 1 - 0.97 ** horizon if choice != "No card" else 0.97 ** horizon,
+             "more_passes": 0.42 if choice != "Level (within 3)" else 0.16,
+             "next_sub_home": 0.3}.get(kind, 0.3)
+    p = max(0.01, min(0.97, p))
+    points = int(max(5, min(150, round(10 / p))))
+    return {"p": round(p, 3), "points": points, "source": source, "horizon_min": horizon, "sim": sim}

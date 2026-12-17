@@ -116,6 +116,10 @@
   .fut .delta { font-weight: 800; }
   .fut .why { grid-column: 1 / -1; font-size: 13px; color: var(--soft); }
   .good { color: #7be0a6; } .bad { color: #ff9a92; }
+  .odds { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; align-items: baseline; margin: 12px 0 4px; }
+  .odds .big { font-size: 20px; font-weight: 800; color: var(--gold); }
+  .opt.yes { background: var(--gold); color: var(--navy); }
+  .opt.no { background: rgba(244,239,226,.12); }
   .tactics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .tactic { border-radius: 12px; padding: 12px 8px; background: var(--navy); color: var(--cream); font-weight: 700; font-size: 13px; line-height: 1.2; transition: transform .2s var(--ease), background .2s; }
   .tactic:hover { transform: translateY(-2px); background: var(--navy-2); }
@@ -261,6 +265,12 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         <button class="chip">Away get the next shot</button>
         <button class="chip">Home win the match</button>
         <button class="chip">It finishes 3-0</button>
+      </div>
+      <div class="patch navy" id="quote" hidden>
+        <div class="answer"><span class="lead" id="qQ"></span></div>
+        <div class="odds"><span class="big num" id="qP"></span><span>chance it lands</span><span class="big num" id="qPts"></span><span>points if it does</span></div>
+        <div class="opts"><button class="opt yes" id="qYes">Lock it in</button><button class="opt no" id="qNo">Not for me</button></div>
+        <div class="foot" id="qFoot"></div>
       </div>
       <div class="patch hint"><p class="empty">Call anything the match can settle: goals, shots, cards, passes, subs, the winner or the final score. It locks at the current minute.</p></div>
       <div class="patch" id="minePatch" hidden><p class="label">Your calls</p><div class="mine" id="mine"></div></div>
@@ -462,12 +472,28 @@ async function poll() {
 $("play").onclick = () => api(`/api/session/${SID}/control`, { action: S?.playing ? "pause" : "play" });
 $("speed").onclick = () => { speedIdx = (speedIdx + 1) % speeds.length; api(`/api/session/${SID}/control`, { action: "speed", value: speeds[speedIdx] }); };
 $("jump").onclick = () => api(`/api/session/${SID}/control`, { action: "jump", value: 300 });
+let QUOTE = null;
 async function predictFree(text) {
   text = (text || "").trim(); if (!text) return;
-  $("pq").value = text;
-  try { const r = await api(`/api/session/${SID}/predict`, { text }); toast(`Locked in: ${r.question}`); say(`Locked in. ${r.question}.`); $("pq").value = ""; }
-  catch (err) { toast(err.message); }
+  $("pq").value = text; $("quote").hidden = false;
+  $("qQ").textContent = "Working out the odds on Modal…"; $("qP").textContent = "…"; $("qPts").textContent = "…";
+  $("qYes").disabled = true; $("qFoot").innerHTML = "";
+  try {
+    const q = await api(`/api/session/${SID}/odds`, { text });
+    QUOTE = q;
+    $("qQ").textContent = q.question + "?";
+    $("qP").textContent = pct(q.p); $("qPts").textContent = q.points;
+    $("qYes").disabled = false;
+    $("qFoot").innerHTML = [q.source === "modal" ? `${q.horizon_min} minutes simulated 100,000 times on Modal GPUs` : "Estimate from typical match rates", traceLink(q)].filter(Boolean).join(" · ");
+    say(`${q.question}. ${pct(q.p)} chance. ${q.points} points. Lock it in?`);
+  } catch (err) { $("quote").hidden = true; toast(err.message); }
 }
+$("qYes").onclick = async () => {
+  if (!QUOTE) return; $("qYes").disabled = true;
+  try { const r = await api(`/api/session/${SID}/predict`, { quote_id: QUOTE.quote_id }); toast(`Locked in: ${r.question} for ${r.points} points`); $("pq").value = ""; $("quote").hidden = true; QUOTE = null; }
+  catch (err) { toast(err.message); $("quote").hidden = true; }
+};
+$("qNo").onclick = () => { QUOTE = null; $("quote").hidden = true; $("pq").focus(); };
 $("pq").onkeydown = (e) => { if (e.key === "Enter") predictFree($("pq").value); };
 document.querySelectorAll("#pchips .chip").forEach((c) => c.onclick = () => predictFree(c.textContent));
 $("voice").onclick = () => {
@@ -520,7 +546,7 @@ async function ask(q) {
 }
 $("more").onclick = () => { $("answer").classList.add("open"); $("more").hidden = true; };
 $("q").onkeydown = (e) => { if (e.key === "Enter") ask($("q").value.trim()); };
-document.querySelectorAll(".chip").forEach((c) => c.onclick = () => ask(c.textContent));
+document.querySelectorAll("#pane-ask .chip").forEach((c) => c.onclick = () => ask(c.textContent));
 
 const TACTICS = {
   fresh: ["Fresh legs on the tired side", `def what_if(rates, players, minute):

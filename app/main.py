@@ -62,8 +62,9 @@ class WhatIf(BaseModel):
 
 
 class Predict(BaseModel):
-    card_id: str
-    choice: str
+    card_id: str = ""
+    choice: str = ""
+    text: str = ""
 
 
 @app.get("/")
@@ -210,16 +211,21 @@ def predict(sid: str, req: Predict):
     s = _session(sid)
     m = get_match()
     t = _now_t(s)                        # lock time = server replay time, not client time
-    cards = {c["card_id"]: c for c in league.offered_cards(m, t, _features(t))}
-    card = cards.get(req.card_id)
-    if not card:
-        raise HTTPException(400, "card not available at this replay time")
+    if req.text.strip():
+        try:
+            card, choice = league.parse_free(m, t, req.text[:300])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        req = Predict(card_id=card["card_id"], choice=choice, text=req.text)
+    else:
+        cards = {c["card_id"]: c for c in league.offered_cards(m, t, _features(t))}
+        card = cards.get(req.card_id)
+        if not card:
+            raise HTTPException(400, "card not available at this replay time")
     if req.choice not in card["choices"]:
         raise HTTPException(400, "invalid choice")
-    if any(p["card_type"] == req.card_id and p["status"] == "locked" for p in league.user_predictions(sid, s["user_id"])):
-        raise HTTPException(400, "you already have this card locked in")
     with langfuse.start_as_current_observation(
-        as_type="span", name="prediction-submitted", input={"question": card["question"], "choice": req.choice},
+        as_type="span", name="prediction-submitted", input={"question": card["question"], "choice": req.choice, "fan_words": req.text},
     ) as root, propagate_attributes(
         user_id=s["user_id"], session_id=sid, trace_name="prediction-submitted", tags=["prediction", card["card_id"], MATCH_ID],
         metadata={"match_id": MATCH_ID, "replay_t": str(round(t, 1)), "card_type": card["type"]},

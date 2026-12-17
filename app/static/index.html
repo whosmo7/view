@@ -252,14 +252,24 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 
     <section class="pane" id="pane-predict" aria-label="Predict">
       <h2 class="band" id="h-predict"></h2>
-      <div id="cards"></div>
+      <div class="askbox">
+        <input id="pq" placeholder="Say your prediction, e.g. Home score in the next 10 minutes" autocomplete="off" aria-label="Make a prediction">
+        <button class="mic" id="pmic" aria-label="Hold to predict by voice"></button>
+      </div>
+      <div class="chips" id="pchips">
+        <button class="chip">Home score in the next 10 minutes</button>
+        <button class="chip">Away get the next shot</button>
+        <button class="chip">Home win the match</button>
+        <button class="chip">It finishes 3-0</button>
+      </div>
+      <div class="patch hint"><p class="empty">Call anything the match can settle: goals, shots, cards, passes, subs, the winner or the final score. It locks at the current minute.</p></div>
       <div class="patch" id="minePatch" hidden><p class="label">Your calls</p><div class="mine" id="mine"></div></div>
-      <div class="patch navy"><p class="label" style="color:var(--gold)">Mini-league</p><table class="league num" id="league"></table>
-        <div class="demo">Ana, Kofi, Priya and Sam are demo friends.</div></div>
     </section>
 
     <section class="pane" id="pane-comm" aria-label="Commentary">
       <h2 class="band" id="h-comm"></h2>
+      <div class="patch navy lads"><p class="label" style="color:var(--gold)">The Fulham Lads</p><table class="league num" id="league"></table>
+        <div class="demo">Your mini-league. Ana, Kofi, Priya and Sam are demo mates.</div></div>
       <div class="patch voice">
         <button id="voice" aria-label="Turn spoken commentary on"></button>
         <p id="voiceText">Commentary is off. Tap to hear the crowd and key moments as they happen.</p>
@@ -387,6 +397,7 @@ const Crowd = (() => {
 $("h-ask").innerHTML = stitch("ASK", 6, "#0f1a3a");
 $("h-predict").innerHTML = stitch("PREDICT", 6, "#0f1a3a");
 $("h-comm").innerHTML = stitch("COMMENTARY", 5, "#0f1a3a");
+$("pmic").innerHTML = ICON.mic + '<span class="lv" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>';
 $("mic").innerHTML = ICON.mic + '<span class="lv" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>';
 $("jump").innerHTML = ICON.skip + "5′";
 $("voice").innerHTML = ICON.speakerOff;
@@ -415,15 +426,6 @@ function render(s) {
   $("speed").textContent = `${s.speed}×`; $("halfLabel").textContent = s.clock.t >= s.clock.duration ? "Full time" : s.clock.period === 1 ? "1st half" : "2nd half";
 
   // predict
-  const locked = new Set(s.predictions.filter((p) => p.status === "locked").map((p) => p.card_type));
-  const cards = s.cards.filter((c) => !locked.has(c.card_id));
-  const sig = JSON.stringify(cards.map((c) => [c.card_id, c.question, c.choices]));
-  if (sig !== lastCards) {
-    lastCards = sig;
-    $("cards").innerHTML = cards.map((c) => `<div class="patch"><div class="q">${esc(c.question)}</div><div class="pts">${c.points} points</div>
-      <div class="opts">${c.choices.map((ch) => `<button class="opt" data-card="${c.card_id}" data-choice="${esc(ch)}">${esc(ch)}</button>`).join("")}</div>
-      <div class="rule">${esc(c.rule)}</div></div>`).join("") || `<div class="patch"><p class="empty">All your calls are locked in. Let the match play to see how they land.</p></div>`;
-  }
   $("minePatch").hidden = !s.predictions.length;
   $("mine").innerHTML = s.predictions.map((p) => `<div class="row"><span>${esc(p.question)}<br><b>${esc(p.choice)}</b></span>${
     p.status === "locked" ? `<span class="tag lock">Locked</span>` : p.awarded ? `<span class="tag win">+${p.awarded}</span>` : `<span class="tag lose">${esc(p.outcome)}</span>`}</div>`).join("");
@@ -460,12 +462,14 @@ async function poll() {
 $("play").onclick = () => api(`/api/session/${SID}/control`, { action: S?.playing ? "pause" : "play" });
 $("speed").onclick = () => { speedIdx = (speedIdx + 1) % speeds.length; api(`/api/session/${SID}/control`, { action: "speed", value: speeds[speedIdx] }); };
 $("jump").onclick = () => api(`/api/session/${SID}/control`, { action: "jump", value: 300 });
-$("cards").onclick = async (e) => {
-  const b = e.target.closest("button[data-card]"); if (!b) return;
-  b.disabled = true;
-  try { const r = await api(`/api/session/${SID}/predict`, { card_id: b.dataset.card, choice: b.dataset.choice }); toast(`Locked in: ${r.choice}`); lastCards = ""; }
-  catch (err) { toast(err.message); b.disabled = false; }
-};
+async function predictFree(text) {
+  text = (text || "").trim(); if (!text) return;
+  $("pq").value = text;
+  try { const r = await api(`/api/session/${SID}/predict`, { text }); toast(`Locked in: ${r.question}`); say(`Locked in. ${r.question}.`); $("pq").value = ""; }
+  catch (err) { toast(err.message); }
+}
+$("pq").onkeydown = (e) => { if (e.key === "Enter") predictFree($("pq").value); };
+document.querySelectorAll("#pchips .chip").forEach((c) => c.onclick = () => predictFree(c.textContent));
 $("voice").onclick = () => {
   voiceOn = !voiceOn;
   $("voice").classList.toggle("on", voiceOn);
@@ -554,24 +558,29 @@ document.querySelectorAll(".tactic").forEach((b) => b.onclick = async () => {
   busy = false;
 });
 
+const TARGETS = [
+  { mic: $("mic"), input: $("q"), send: (t) => ask(t), ph: "Type, or hold the mic to speak", label: "Hold to ask by voice" },
+  { mic: $("pmic"), input: $("pq"), send: (t) => predictFree(t), ph: "Say your prediction, e.g. Home score in the next 10 minutes", label: "Hold to predict by voice" },
+];
+let VT = TARGETS[0];
 // voice input: listening = navy mic with level bars; speaking = gold
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let meter = null;
 async function startMeter() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (!$("mic").classList.contains("live") || meter) { stream.getTracks().forEach((t) => t.stop()); return; }
+    if (!VT.mic.classList.contains("live") || meter) { stream.getTracks().forEach((t) => t.stop()); return; }
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const an = ctx.createAnalyser(); an.fftSize = 256; an.smoothingTimeConstant = .6;
     ctx.createMediaStreamSource(stream).connect(an);
-    const buf = new Uint8Array(an.frequencyBinCount), bars = [...$("mic").querySelectorAll(".lv i")];
+    const buf = new Uint8Array(an.frequencyBinCount), bars = [...VT.mic.querySelectorAll(".lv i")];
     meter = { stream, ctx, raf: 0 };
     const tick = () => {
       an.getByteFrequencyData(buf);
       const bands = [2, 5, 9, 14, 20];
       let total = 0;
       bars.forEach((b, i) => { const v = (buf[bands[i]] + buf[bands[i] + 1] + buf[bands[i] + 2]) / 3 / 255; total += v; b.style.height = `${6 + v * 20}px`; });
-      $("mic").classList.toggle("speaking", total / bars.length > .28);
+      VT.mic.classList.toggle("speaking", total / bars.length > .28);
       meter.raf = requestAnimationFrame(tick);
     };
     tick();
@@ -580,17 +589,17 @@ async function startMeter() {
 function stopMeter() {
   if (!meter) return;
   cancelAnimationFrame(meter.raf); meter.stream.getTracks().forEach((t) => t.stop()); meter.ctx.close(); meter = null;
-  $("mic").querySelectorAll(".lv i").forEach((b) => b.style.height = "");
+  VT.mic.querySelectorAll(".lv i").forEach((b) => b.style.height = "");
 }
-function micOff() { $("mic").classList.remove("live", "speaking"); $("q").classList.remove("listening"); $("q").placeholder = "Type, or hold the mic to speak"; $("mic").setAttribute("aria-label", "Hold to ask by voice"); stopMeter(); }
-if (!SR) { $("mic").addEventListener("click", () => { toast("Voice input isn't available in this browser. Type your question instead."); $("q").focus(); }); }
+function micOff() { VT.mic.classList.remove("live", "speaking"); VT.input.classList.remove("listening"); VT.input.placeholder = VT.ph; VT.mic.setAttribute("aria-label", VT.label); stopMeter(); }
+if (!SR) { TARGETS.forEach((tg) => tg.mic.addEventListener("click", () => { toast("Voice input isn't available in this browser. Type instead."); tg.input.focus(); })); }
 else {
   // push-to-talk: hold the mic while you speak, let go to send
   const rec = new SR(); rec.lang = "en-GB"; rec.interimResults = true; rec.continuous = true;
   let holding = false, running = false, heard = "", downAt = 0;
   rec.onresult = (e) => {
     heard = [...e.results].map((r) => r[0].transcript).join(" ").trim();
-    $("q").value = heard;
+    VT.input.value = heard;
   };
   rec.onerror = (e) => {
     if (e.error === "not-allowed" || e.error === "service-not-allowed") { holding = false; toast("Allow the microphone to ask by voice."); }
@@ -599,32 +608,35 @@ else {
     running = false;
     if (holding) { try { rec.start(); running = true; } catch {} return; }  // browser stopped early: keep listening while held
     micOff();
-    if (heard) ask(heard);
+    if (heard) VT.send(heard);
     else if (Date.now() - downAt < 400) toast("Hold the mic while you speak, then let go.");
   };
   const press = (e) => {
     e.preventDefault();
     if (holding) return;
     holding = true; heard = ""; downAt = Date.now();
-    $("q").value = ""; $("q").placeholder = "Listening… let go to send"; $("q").classList.add("listening");
-    $("mic").classList.add("live"); $("mic").setAttribute("aria-label", "Release to send");
+    VT.input.value = ""; VT.input.placeholder = "Listening… let go to send"; VT.input.classList.add("listening");
+    VT.mic.classList.add("live"); VT.mic.setAttribute("aria-label", "Release to send");
     if (!running) { try { rec.start(); running = true; } catch {} }
     startMeter();
   };
   const release = () => {
     if (!holding) return;
     holding = false;
-    stopMeter(); $("mic").classList.remove("speaking");
-    if (running) rec.stop(); else { micOff(); if (heard) ask(heard); }
+    stopMeter(); VT.mic.classList.remove("speaking");
+    if (running) rec.stop(); else { micOff(); if (heard) VT.send(heard); }
   };
-  const mic = $("mic");
-  mic.setAttribute("aria-label", "Hold to ask by voice");
-  mic.addEventListener("pointerdown", (e) => { mic.setPointerCapture?.(e.pointerId); press(e); });
-  mic.addEventListener("pointerup", release);
-  mic.addEventListener("pointercancel", release);
-  mic.addEventListener("contextmenu", (e) => e.preventDefault());
-  mic.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) press(e); });
-  mic.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") release(); });
+  for (const target of TARGETS) {
+    const mic = target.mic;
+    mic.setAttribute("aria-label", target.label);
+    const go = (e) => { if (!holding) VT = target; press(e); };
+    mic.addEventListener("pointerdown", (e) => { mic.setPointerCapture?.(e.pointerId); go(e); });
+    mic.addEventListener("pointerup", release);
+    mic.addEventListener("pointercancel", release);
+    mic.addEventListener("contextmenu", (e) => e.preventDefault());
+    mic.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) go(e); });
+    mic.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") release(); });
+  }
 }
 
 // ---------- boot: loader ring, knit the word, kick off ----------

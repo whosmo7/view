@@ -9,6 +9,8 @@ Built solo at **Cottage Clásico ’26 Hack Night** (Craven Cottage, 17 Dec 2026
 Modal *Moment Machine* challenge and the Langfuse *best traced agent* prize.
 Event kit: https://github.com/malgamves/cottage-classico
 
+**Live demo:** https://whosmo7--view-web-web.us-east.modal.run (start at 25': add `/?t=1500`)
+
 - Plan and milestones: [docs/PLAN.md](docs/PLAN.md)
 - Hackathon, Modal and Langfuse context: [docs/CONTEXT.md](docs/CONTEXT.md)
 
@@ -40,6 +42,7 @@ uv run uvicorn app.main:app --reload
 | `app/main.py` | FastAPI: replay sessions, ask, simulate, predict; traces prediction submit/resolve |
 | `app/static/index.html` | One-screen UI: pitch, ask (voice + text), Modal futures, cards, league |
 | `modal_app/simulate.py` | One scenario per call on a GPU, fanned out with `.map()` |
+| `modal_app/web.py` | Serves the whole app on Modal (`modal deploy modal_app/web.py`, keys from the `view-secrets` Modal Secret) |
 | `modal_app/sandbox.py` | Fan-written `what_if()` code + rollouts in a throwaway, network-blocked Modal Sandbox |
 | `scripts/fetch_data.sh` | Downloads the Metrica sample match |
 | `scripts/smoke_trace.py` | Sends a real trace through `/api/ask` |

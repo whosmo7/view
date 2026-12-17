@@ -173,17 +173,6 @@
     font-weight: 800; padding: 12px 18px; border-radius: 14px; box-shadow: 0 8px 22px rgba(0,0,0,.3); transition: opacity .3s, transform .4s var(--ease); max-width: 420px; width: calc(100% - 40px); text-align: center; pointer-events: none; }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
-  @media (min-width: 1100px) {
-    .scarf { max-width: 1240px; }
-    .fringe, .fringe.top { max-width: 1240px; }
-    header.match { padding: 22px 32px 10px; grid-template-columns: 1fr auto 1fr; }
-    .side { font-size: 16px; } .side small { font-size: 13px; }
-    main { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 28px; padding: 26px 28px 40px; align-items: start; }
-    .pane, .pane.on { display: block; animation: none; min-width: 0; }
-    #pane-comm .feed { max-height: 62vh; overflow-y: auto; padding-right: 6px; }
-    nav.tabs { display: none; }
-    .toast { bottom: 28px; }
-  }
 </style>
 </head>
 <body>

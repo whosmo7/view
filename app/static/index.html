@@ -167,7 +167,7 @@
 
   /* tab bar */
   nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; }
-  nav.tabs .in { max-width: 480px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--navy) var(--knit); padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); border-top: var(--stitch) solid var(--red); }
+  nav.tabs .in { max-width: 480px; margin: 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--navy) var(--knit); padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); border-top: var(--stitch) solid var(--red); }
   nav.tabs button { display: grid; justify-items: center; gap: 4px; padding: 8px 4px; border-radius: 12px; color: var(--soft); font-size: 13px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; transition: color .2s, background .2s; position: relative; }
   nav.tabs button svg { width: 24px; height: 24px; }
   nav.tabs button.on { color: var(--cream); background: rgba(244,239,226,.08); }
@@ -276,10 +276,14 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
       <div class="patch" id="minePatch" hidden><p class="label">Your calls</p><div class="mine" id="mine"></div></div>
     </section>
 
-    <section class="pane" id="pane-comm" aria-label="Commentary">
-      <h2 class="band" id="h-comm"></h2>
+    <section class="pane" id="pane-lads" aria-label="The Fulham Lads">
+      <h2 class="band" id="h-lads"></h2>
       <div class="patch navy lads"><p class="label" style="color:var(--gold)">The Fulham Lads</p><table class="league num" id="league"></table>
         <div class="demo">Your mini-league. Ana, Kofi, Priya and Sam are demo mates.</div></div>
+    </section>
+
+    <section class="pane" id="pane-comm" aria-label="Commentary">
+      <h2 class="band" id="h-comm"></h2>
       <div class="patch voice">
         <button id="voice" aria-label="Turn spoken commentary on"></button>
         <p id="voiceText">Commentary is off. Tap to hear the crowd and key moments as they happen.</p>
@@ -294,6 +298,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
   <button class="on" data-tab="ask" id="t-ask"><span class="dot"></span></button>
   <button data-tab="predict" id="t-predict"><span class="dot"></span></button>
   <button data-tab="comm" id="t-comm"><span class="dot"></span></button>
+  <button data-tab="lads" id="t-lads"><span class="dot"></span></button>
 </div></nav>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -305,6 +310,7 @@ const G = {
   "6":"00110010001000011110100011000101110","7":"11111000010001000100010000100001000","8":"01110100011000101110100011000101110",
   "9":"01110100011000101111000010001001100","A":"01110100011000111111100011000110001","C":"01110100011000010000100001000101110",
   "D":"11100100101000110001100011001011100","E":"11111100001000011110100001000011111","I":"01110001000010000100001000010001110",
+  "L":"10000100001000010000100001000011111","G":"01110100011000010111100011000101111","U":"10001100011000110001100011000101110",
   "K":"10001100101010011000101001001010001","M":"10001110111010110101100011000110001","N":"10001100011100110101100111000110001",
   "O":"01110100011000110001100011000101110","P":"11110100011000111110100001000010000","R":"11110100011000111110101001001010001",
   "S":"01111100001000001110000010000111110","T":"11111001000010000100001000010000100","V":"10001100011000110001100010101000100",
@@ -334,6 +340,7 @@ const ICON = {
   ask: I('<path d="M4 5h16v11H9l-5 4z"/><path d="M9.5 9.2a2.5 2.5 0 1 1 3.3 2.4c-.5.2-.8.6-.8 1.1M12 14.6v.1"/>'),
   predict: I('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".6" fill="currentColor"/>'),
   comm: I('<path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/>'),
+  lads: I('<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 20h8M10 17h4"/>'),
   speakerOff: I('<path d="M4 10v4h4l5 4V6L8 10z"/><path d="M17 10l4 4M21 10l-4 4"/>'),
 };
 
@@ -407,11 +414,12 @@ const Crowd = (() => {
 $("h-ask").innerHTML = stitch("ASK", 6, "#0f1a3a");
 $("h-predict").innerHTML = stitch("PREDICT", 6, "#0f1a3a");
 $("h-comm").innerHTML = stitch("COMMENTARY", 5, "#0f1a3a");
+$("h-lads").innerHTML = stitch("LEAGUE", 6, "#0f1a3a");
 $("pmic").innerHTML = ICON.mic + '<span class="lv" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>';
 $("mic").innerHTML = ICON.mic + '<span class="lv" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>';
 $("jump").innerHTML = ICON.skip + "5′";
 $("voice").innerHTML = ICON.speakerOff;
-[["t-ask", "ask", "Ask"], ["t-predict", "predict", "Predict"], ["t-comm", "comm", "Commentary"]].forEach(([id, ic, label]) => $(id).insertAdjacentHTML("beforeend", ICON[ic] + label));
+[["t-ask", "ask", "Ask"], ["t-predict", "predict", "Predict"], ["t-comm", "comm", "Commentary"], ["t-lads", "lads", "Lads"]].forEach(([id, ic, label]) => $(id).insertAdjacentHTML("beforeend", ICON[ic] + label));
 
 // ---------- tabs ----------
 document.querySelectorAll("nav.tabs button").forEach((b) => b.onclick = () => {
@@ -442,7 +450,7 @@ function render(s) {
   $("league").innerHTML = s.leaderboard.map((r, i) => `<tr class="${r.user_id === USER.user_id ? "me" : ""}"><td class="pos">${i + 1}</td><td>${esc(r.name)}</td><td class="p">${r.points}</td></tr>`).join("");
   s.newly_resolved.forEach((p) => {
     const msg = p.awarded ? `Called it! ${p.outcome}. +${p.awarded} points.` : `Not this time: ${p.outcome}.`;
-    toast(msg); say(msg); dot("predict");
+    toast(msg); say(msg); dot("predict"); dot("lads");
   });
 
   // commentary

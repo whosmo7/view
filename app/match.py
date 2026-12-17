@@ -274,3 +274,55 @@ if __name__ == "__main__" and os.getenv("VIEW_BUILD_CACHE", "1") == "1":
     f = m.features(1800)
     print(json.dumps({k: v for k, v in f["teams"]["Home"].items() if k != "players"}, indent=1))
     print(m.score(1800), m.recent_events(1800)[:3])
+
+
+def _shot_line(r, player: str, score: dict) -> str:
+    sub = str(r["Subtype"]) if isinstance(r["Subtype"], str) else ""
+    head = "HEAD" in sub
+    if "GOAL" in sub:
+        how = "heads it in" if head else "finds the net"
+        return f"Goal! {player} {how}. {score['Home']}–{score['Away']}."
+    if "WOODWORK" in sub:
+        return f"{player} hits the woodwork{' with a header' if head else ''}!"
+    if "SAVED" in sub:
+        return f"{'Header' if head else 'Shot'} from {player}, and the keeper saves."
+    if "BLOCKED" in sub:
+        return f"{player} shoots, blocked."
+    return f"{player} {'heads' if head else 'shoots'} wide."
+
+
+def key_moments(m: "Match", t: float, n: int = 25) -> list[dict]:
+    """Commentary lines for every key moment revealed by replay time t, newest first."""
+    ev = m.revealed_events(t)
+    out = []
+    for idx, r in ev[ev["Type"].isin(["SHOT", "CARD"])].iterrows():
+        tt = float(r["Start Time [s]"])
+        player = _label(r["Team"], r["From"]) if isinstance(r["From"], str) else r["Team"]
+        if r["Type"] == "SHOT":
+            sub = str(r["Subtype"]) if isinstance(r["Subtype"], str) else ""
+            text = _shot_line(r, player, m.score(float(r["t_done"])))
+            kind = "goal" if "GOAL" in sub else "shot"
+        else:
+            text, kind = f"Yellow card for {player}.", "card"
+        out.append({"id": f"e{idx}", "t": tt, "minute": m.clock(tt)["label"], "team": r["Team"], "kind": kind, "text": text})
+    for i, s in enumerate(m.subs):
+        if s.t <= t:
+            out.append({"id": f"s{i}", "t": s.t, "minute": m.clock(s.t)["label"], "team": s.team, "kind": "sub",
+                        "text": f"Change for {s.team}: {s.on} comes on, {s.off} goes off."})
+    if t >= m.half_time:
+        out.append({"id": "ht", "t": m.half_time, "minute": "45'00", "team": None, "kind": "period", "text": "Second half under way."})
+    out.append({"id": "ko", "t": 0.0, "minute": "0'00", "team": None, "kind": "period", "text": "Kick off. Home against Away."})
+    if t >= m.duration:
+        sc = m.score(t)
+        out.append({"id": "ft", "t": m.duration, "minute": m.clock(m.duration)["label"], "team": None, "kind": "period",
+                    "text": f"Full time. Home {sc['Home']}, Away {sc['Away']}."})
+    # Workload check every 10 minutes from 20', from data revealed at that moment.
+    for mark in range(1200, int(min(t, m.duration)) + 1, 600):
+        f = m.features(float(mark))
+        tired = f["teams"]["Home"]["most_tired"][:1]
+        if tired and tired[0]["workload_drop_pct"] >= 15:
+            p = tired[0]
+            out.append({"id": f"w{mark}", "t": float(mark), "minute": m.clock(mark)["label"], "team": "Home", "kind": "insight",
+                        "text": f"Workload check: {p['player']} is running {round(p['workload_drop_pct'])}% less than earlier. An estimate, not an injury."})
+    out.sort(key=lambda x: -x["t"])
+    return out[:n]

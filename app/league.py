@@ -57,14 +57,14 @@ def offered_cards(match: Match, t: float, feat: dict) -> list[dict]:
             "question": f"Who takes the next shot before {m}?",
             "choices": ["Home", "Away", "No shot"],
             "t_resolve": tr,
-            "rule": "First SHOT event in the Metrica event feed after you lock in, up to the deadline.",
+            "rule": "Settled by the first shot in the match after you lock in.",
         })
         cards.append({
             "card_id": "more_passes", "type": "tactical", "points": 10,
             "question": f"Who controls the ball: more passes before {m}?",
             "choices": ["Home", "Away", "Level (within 3)"],
             "t_resolve": tr,
-            "rule": "Count of PASS events per team between lock-in and the deadline.",
+            "rule": "Settled by counting each team's passes until the deadline.",
         })
     home_subs_left = 3 - sum(1 for s in match.subs if s.team == "Home" and s.t <= t)
     if home_subs_left > 0 and t + 60 < end:
@@ -74,7 +74,7 @@ def offered_cards(match: Match, t: float, feat: dict) -> list[dict]:
             "question": "Who is the next Home player to come off?",
             "choices": tired + ["Someone else", "No more Home subs"],
             "t_resolve": None,
-            "rule": "Next Home substitution detected in the tracking data (a player leaves, another appears). Resolves at that moment or at full time.",
+            "rule": "Settled the moment Home make their next change, or at full time.",
         })
     return cards
 

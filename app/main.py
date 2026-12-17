@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from app import league
 from app.agent import MODEL, ask as agent_ask, custom_what_if, simulate as agent_simulate
-from app.match import MATCH_ID, get_match
+from app.match import MATCH_ID, get_match, key_moments
 
 app = FastAPI(title="View: Matchday Voice League")
 STATIC = Path(__file__).resolve().parent / "static"
@@ -106,6 +106,15 @@ def control(sid: str, req: Control):
 
 
 _feat_cache: dict[int, dict] = {}
+_moments_cache: dict[int, list] = {}
+
+
+def _moments(t: float) -> list:
+    key = int(t // 5)
+    if key not in _moments_cache:
+        _moments_cache.clear() if len(_moments_cache) > 500 else None
+        _moments_cache[key] = key_moments(get_match(), key * 5.0)
+    return _moments_cache[key]
 
 
 def _features(t: float) -> dict:
@@ -159,6 +168,7 @@ def state(sid: str):
             "width_m": H["width_m"], "line_m": H["defensive_line_m_from_goal"], "attacking": H["attacking"],
             "note": feat["note"],
         },
+        "moments": _moments(t),
         "cards": league.offered_cards(m, t, feat),
         "predictions": league.user_predictions(sid, s["user_id"]),
         "newly_resolved": newly,

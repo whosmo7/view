@@ -40,6 +40,7 @@ uv run uvicorn app.main:app --reload
 | `app/main.py` | FastAPI: replay sessions, ask, simulate, predict; traces prediction submit/resolve |
 | `app/static/index.html` | One-screen UI: pitch, ask (voice + text), Modal futures, cards, league |
 | `modal_app/simulate.py` | One scenario per call on a GPU, fanned out with `.map()` |
+| `modal_app/sandbox.py` | Fan-written `what_if()` code + rollouts in a throwaway, network-blocked Modal Sandbox |
 | `scripts/fetch_data.sh` | Downloads the Metrica sample match |
 | `scripts/smoke_trace.py` | Sends a real trace through `/api/ask` |
 
@@ -49,7 +50,8 @@ uv run uvicorn app.main:app --reload
 - [x] M2 Workload (fatigue proxy), shape and entry features → 5 scenarios × 100k rollouts on Modal T4 GPUs via `.map()`
 - [x] M3 Assistant (Claude, with a rule-based fallback) + voice in/out, traced in Langfuse with a grounding evaluator
 - [x] M4 Three data-resolvable prediction cards, scoring, seeded mini-league, traced and scored
-- [ ] M5 Demo polish, Modal Sandbox for custom what-ifs (stretch)
+- [x] Stretch: fan-written what-if code runs in an isolated Modal Sandbox (no network, no secrets, 1 CPU, 60 s), traced as `custom-what-if`
+- [ ] M5 Demo polish
 
 ## Demo path
 
@@ -57,7 +59,8 @@ Open `http://localhost:8000/?t=1500` (starts the replay at 25'):
 1. Ask "Why is our left side exposed?" then "Should the manager make a change?" (runs Modal).
 2. Lock "Who is the next Home player to come off?" on the most tired player.
 3. Press +5′ twice: Home 1 comes off at 31′, the card resolves and the league updates.
-4. Open the Langfuse trace link under the answer.
+4. In "Your own what-if", run a preset in the Modal Sandbox; then run "Try to escape the sandbox" to show the network is blocked.
+5. Open the Langfuse trace link under the answer.
 
 ## Data
 

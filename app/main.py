@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app import league
-from app.agent import MODEL, ask as agent_ask, simulate as agent_simulate
+from app.agent import MODEL, ask as agent_ask, custom_what_if, simulate as agent_simulate
 from app.match import MATCH_ID, get_match
 
 app = FastAPI(title="View: Matchday Voice League")
@@ -55,6 +55,10 @@ class Control(BaseModel):
 
 class Ask(BaseModel):
     question: str
+
+
+class WhatIf(BaseModel):
+    code: str
 
 
 class Predict(BaseModel):
@@ -176,6 +180,17 @@ def simulate(sid: str):
     s = _session(sid)
     t = _now_t(s)
     out = agent_simulate(get_match(), t, s["user_id"], sid)
+    langfuse.flush()
+    return out
+
+
+@app.post("/api/session/{sid}/what-if")
+def what_if(sid: str, req: WhatIf):
+    s = _session(sid)
+    if len(req.code) > 4000:
+        raise HTTPException(400, "keep the scenario under 4000 characters")
+    t = _now_t(s)
+    out = custom_what_if(get_match(), req.code, t, s["user_id"], sid)
     langfuse.flush()
     return out
 

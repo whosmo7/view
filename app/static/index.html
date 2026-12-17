@@ -95,6 +95,16 @@
       </div>
       <div id="sim" style="margin-top:10px"></div>
     </section>
+    <section class="panel">
+      <h2>Your own what-if · runs in an isolated Modal Sandbox</h2>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <select id="preset" style="background:#0f1512;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px"></select>
+        <button id="wiBtn" class="primary">Run in Sandbox</button>
+        <span class="meta">No network · no secrets · 1 CPU · 60 s limit · destroyed after each run</span>
+      </div>
+      <textarea id="code" spellcheck="false" style="width:100%;height:130px;margin-top:8px;background:#0b100d;color:#cfe8d8;border:1px solid var(--line);border-radius:8px;padding:10px;font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace"></textarea>
+      <div id="wi" style="margin-top:8px"></div>
+    </section>
   </div>
 
   <div class="col">
@@ -224,6 +234,63 @@ function renderSim(sim) {
       <span>${(r.p_opp_goal * 100).toFixed(1)}%</span></div>`).join("") +
     `<div class="meta">${sim.results.length} scenarios in parallel · ${sim.results[0].rollouts.toLocaleString()} rollouts each · ${sim.results[0].device}${traceLink(sim)}</div>`;
 }
+
+// ---------- custom what-if (Modal Sandbox) ----------
+const PRESETS = {
+  "Fresh legs on the tired side": `def what_if(rates, players, minute):
+    # Replace our most tired player: their flank stops leaking
+    tired = max(players, key=lambda p: p["workload_drop_pct"])
+    side = tired["side"]
+    if side in ("left", "centre", "right"):
+        rates["opp_entry_" + side] *= 0.6
+    rates["opp_shot"] *= 0.85   # fewer entries, fewer shots
+    return rates`,
+  "Park the bus": `def what_if(rates, players, minute):
+    # Sit deep: fewer chances for us, fewer for them
+    rates["team_shot"] *= 0.5
+    rates["opp_shot"] *= 0.75
+    for side in ("left", "centre", "right"):
+        rates["opp_entry_" + side] *= 1.2   # but they get into our third more
+    return rates`,
+  "All-out attack": `def what_if(rates, players, minute):
+    rates["team_shot"] *= 1.6
+    rates["opp_shot"] *= 1.35
+    return rates`,
+  "Fatigue snowballs": `def what_if(rates, players, minute):
+    # Every 10% of average workload drop adds 8% to their shot rate
+    avg = sum(p["workload_drop_pct"] for p in players) / len(players)
+    rates["opp_shot"] *= 1 + 0.008 * max(avg, 0)
+    return rates`,
+  "Try to escape the sandbox": `def what_if(rates, players, minute):
+    import urllib.request
+    urllib.request.urlopen("https://example.com", timeout=5)  # blocked: no network
+    return rates`,
+};
+$("preset").innerHTML = Object.keys(PRESETS).map((k) => `<option>${k}</option>`).join("");
+$("code").value = PRESETS[Object.keys(PRESETS)[0]];
+$("preset").onchange = () => $("code").value = PRESETS[$("preset").value];
+const pct = (x) => (x * 100).toFixed(1) + "%";
+const ent = (x) => +Object.values(x.opp_entries_expected).reduce((a, b) => a + b, 0).toFixed(1);
+$("wiBtn").onclick = async () => {
+  $("wiBtn").disabled = true; $("wi").innerHTML = `<div class="meta">Starting a fresh Sandbox…</div>`;
+  try {
+    const r = await api(`/api/session/${SID}/what-if`, { code: $("code").value });
+    if (!r.ok) {
+      $("wi").innerHTML = `<div class="meta" style="color:var(--bad)">Sandbox ${r.stage}: ${r.error}</div><div class="meta">${r.sandbox_id || ""}${traceLink(r)}</div>`;
+    } else {
+      const row = (k, label, better) => {
+        const b = r.baseline[k], c = r.custom[k], d = c - b, good = better === "low" ? d < 0 : d > 0;
+        return `<tr><td>${label}</td><td>${pct(b)}</td><td>${pct(c)}</td><td style="color:${Math.abs(d) < 0.002 ? "var(--mute)" : good ? "var(--good)" : "var(--bad)"}">${d >= 0 ? "+" : ""}${(d * 100).toFixed(1)}</td></tr>`;
+      };
+      $("wi").innerHTML = `<table><tr style="color:var(--mute)"><td>next 10′</td><td>now</td><td>your what-if</td><td>Δ pts</td></tr>
+        ${row("p_team_goal", "We score", "high")}${row("p_opp_goal", "They score", "low")}
+        ${row("p_team_shot", "We shoot", "high")}${row("p_opp_shot", "They shoot", "low")}
+        <tr><td>They enter our third</td><td>${ent(r.baseline)}</td><td>${ent(r.custom)}</td><td style="color:${ent(r.custom) < ent(r.baseline) ? "var(--good)" : ent(r.custom) > ent(r.baseline) ? "var(--bad)" : "var(--mute)"}">${(ent(r.custom) - ent(r.baseline)).toFixed(1)}</td></tr></table>
+        <div class="meta">${r.rollouts.toLocaleString()} rollouts × 2 · ${r.sandbox_id} · ${r.elapsed_s}s${traceLink(r)}</div>`;
+    }
+  } catch (e) { $("wi").innerHTML = `<div class="meta">${e.message}</div>`; }
+  $("wiBtn").disabled = false;
+};
 
 $("simBtn").onclick = async () => {
   $("simBtn").disabled = true; $("simMeta").textContent = "Running on Modal GPUs…";

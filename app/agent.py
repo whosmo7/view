@@ -201,3 +201,34 @@ def simulate(match: Match, t: float, user_id: str, session_id: str, team: str = 
         root.update(output={"ok": sim["ok"], "n": len(sim["results"])})
         trace_id = langfuse.get_current_trace_id()
     return {**sim, "trace_id": trace_id, "trace_url": trace_url(trace_id)}
+
+
+def custom_what_if(match: Match, code: str, t: float, user_id: str, session_id: str, team: str = "Home") -> dict:
+    """Fan-written scenario code, executed in an isolated Modal Sandbox (modal_app/sandbox.py)."""
+    from modal_app.sandbox import run_what_if
+
+    with langfuse.start_as_current_observation(
+        as_type="agent", name="custom-what-if", input={"code": code, "replay_clock": match.clock(t)["label"]}
+    ) as root, propagate_attributes(
+        user_id=user_id, session_id=session_id, trace_name="custom-what-if", tags=["sandbox", MATCH_ID],
+        metadata={"match_id": MATCH_ID, "replay_t": str(round(t, 1))},
+    ):
+        with langfuse.start_as_current_observation(as_type="span", name="build-base-scenario", input={"replay_t": t}) as o:
+            feat, scenarios = build_scenarios(match, t, team)
+            base = scenarios[0]
+            players = [{k: p[k] for k in ("player", "workload_drop_pct", "side", "depth", "minutes_played")}
+                       for p in feat["teams"][team]["players"]]
+            o.update(output={"rates": base["rates"], "players": players})
+        with langfuse.start_as_current_observation(
+            as_type="tool", name="modal-sandbox",
+            input={"code": code, "isolation": {"block_network": True, "secrets": "none", "cpu": 1, "memory_mb": 1024, "timeout_s": 60}},
+        ) as o:
+            res = run_what_if(code, base, players, match.clock(t)["minute"])
+            o.update(output=res, level="DEFAULT" if res.get("ok") else "WARNING",
+                     status_message=None if res.get("ok") else res.get("error"),
+                     metadata={"sandbox_id": res.get("sandbox_id")})
+        langfuse.score_current_trace(name="sandbox_ok", value=bool(res.get("ok")), data_type="BOOLEAN",
+                                     comment=None if res.get("ok") else f"{res.get('stage')}: {res.get('error')}")
+        root.update(output={k: res.get(k) for k in ("ok", "baseline", "custom", "error")})
+        trace_id = langfuse.get_current_trace_id()
+    return {**res, "base_rates": base["rates"], "trace_id": trace_id, "trace_url": trace_url(trace_id)}

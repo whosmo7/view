@@ -636,7 +636,14 @@ else {
     VT.input.value = heard;
   };
   rec.onerror = (e) => {
-    if (e.error === "not-allowed" || e.error === "service-not-allowed") { holding = false; toast("Allow the microphone to ask by voice."); }
+    const msg = {
+      "not-allowed": "This browser blocked the microphone. Open the page in Chrome and allow the mic.",
+      "service-not-allowed": "This browser blocked the microphone. Open the page in Chrome and allow the mic.",
+      "audio-capture": "No microphone found. Check your mic, or type instead.",
+      "network": "Voice needs an internet connection (Chrome sends speech to Google). Type instead.",
+      "language-not-supported": "Voice isn't available for English here. Type instead.",
+    }[e.error];
+    if (msg) { holding = false; toast(msg); }
   };
   rec.onend = () => {
     running = false;

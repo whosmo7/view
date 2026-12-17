@@ -31,9 +31,9 @@
   .ring { width: 168px; height: 168px; position: relative; }
   .ring svg { position: absolute; inset: 0; overflow: visible; }
   .ring .track { stroke: rgba(244,239,226,.12); }
-  .ring .trail { stroke: var(--gold); stroke-dasharray: 465; stroke-dashoffset: 465; animation: trail 1.9s var(--ease) forwards; }
+  .ring .trail { stroke-dasharray: 465; stroke-dashoffset: 465; animation: trail 1.9s var(--ease) forwards; }
   .ring .orbit { transform-origin: 84px 84px; animation: orbit 1.9s var(--ease) forwards; }
-  .ring .orbit g { transform-origin: 84px 10px; animation: spin 1.9s var(--ease) forwards; }
+  .ring .orbit > g { transform-origin: 84px 10px; animation: spin 1.9s var(--ease) forwards; }
   @keyframes trail { to { stroke-dashoffset: 0; } }
   @keyframes orbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
   @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(720deg); } }
@@ -48,6 +48,7 @@
   .scarf { max-width: 480px; margin: 0 auto; min-height: 100dvh; background: var(--navy) var(--knit); position: relative; display: flex; flex-direction: column; }
   .fringe { height: 30px; background:
       repeating-linear-gradient(90deg, var(--cream) 0 5px, transparent 5px 12px) bottom / 100% 26px no-repeat; opacity: .9; display: none; }
+  .fringe.top { display: block; height: 18px; background-size: 100% 16px; max-width: 480px; margin: 0 auto; transform: scaleY(-1); }
   @media (min-width: 700px) {
     body { padding: 20px 0 40px; background: radial-gradient(1200px 600px at 50% -10%, #1a2a5e 0%, var(--navy-deep) 60%); min-height: 100vh; }
     .scarf { min-height: calc(100vh - 120px); box-shadow: 0 30px 60px rgba(0,0,0,.45); }
@@ -92,7 +93,11 @@
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
   .chip { border: 2px solid var(--navy); border-radius: 999px; padding: 7px 13px; font-size: 13px; font-weight: 600; background: transparent; transition: background .2s, color .2s; }
   .chip:hover { background: var(--navy); color: var(--cream); }
-  .answer { font-size: 20px; line-height: 1.45; font-weight: 500; }
+  .answer { font-size: 16px; line-height: 1.5; }
+  .answer .lead { display: block; font-size: 20px; font-weight: 800; line-height: 1.3; margin-bottom: 6px; }
+  .answer .body { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .answer.open .body { display: block; }
+  .more { margin-top: 6px; color: var(--gold); font-weight: 800; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
   .answer.wait { color: var(--soft); }
   .foot { margin-top: 12px; font-size: 13px; color: var(--soft); display: flex; flex-wrap: wrap; gap: 6px 14px; }
   .foot a { color: var(--gold); text-underline-offset: 3px; }
@@ -175,12 +180,19 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 <div id="loader" role="status" aria-live="polite">
   <div class="lo-inner">
     <div class="ring" aria-hidden="true">
-      <svg viewBox="0 0 168 168"><circle class="track" cx="84" cy="84" r="74" fill="none" stroke-width="6"/>
-        <circle class="trail" cx="84" cy="84" r="74" fill="none" stroke-width="6" stroke-linecap="round" transform="rotate(-90 84 84)"/></svg>
+      <svg viewBox="0 0 168 168">
+        <defs><mask id="reveal"><circle class="trail" cx="84" cy="84" r="74" fill="none" stroke="#fff" stroke-width="14" transform="rotate(-90 84 84)"/></mask></defs>
+        <circle class="track" cx="84" cy="84" r="74" fill="none" stroke-width="7" stroke-dasharray="6 4"/>
+        <circle cx="84" cy="84" r="74" fill="none" stroke="#f5b700" stroke-width="7" stroke-dasharray="6 4" mask="url(#reveal)"/></svg>
       <svg viewBox="0 0 168 168"><g class="orbit"><g>
-        <circle cx="84" cy="10" r="13" fill="#f4efe2" stroke="#0f1a3a" stroke-width="1.5"/>
-        <path d="M84 4.2 l5.4 3.9 -2.1 6.4 h-6.6 l-2.1 -6.4z" fill="#0f1a3a"/>
-        <path d="M84 4.2 V-1.5 M89.4 8.1 l5.6 -1.8 M87.3 14.5 l3.4 4.8 M80.7 14.5 l-3.4 4.8 M78.6 8.1 l-5.6 -1.8" stroke="#0f1a3a" stroke-width="1.4"/>
+        <clipPath id="ballClip"><circle cx="84" cy="10" r="16"/></clipPath>
+        <circle cx="84" cy="10" r="16" fill="#f4efe2"/>
+        <g clip-path="url(#ballClip)" fill="#0f1a3a" stroke="#0f1a3a" stroke-width="1.3" stroke-linejoin="round">
+          <path d="M84 3 l6.6 4.8 -2.5 7.8 h-8.2 l-2.5 -7.8z"/>
+          <path d="M84 3 V-3 M90.6 7.8 l6.5 -2.2 M88.1 15.6 l4 5.6 M79.9 15.6 l-4 5.6 M77.4 7.8 l-6.5 -2.2" fill="none"/>
+          <path d="M97.5 1 l4 3 -1 7 -5 1z"/><path d="M70.5 1 l-4 3 1 7 5 1z"/><path d="M93 22 l-2 5 h-14 l-2 -5 5 -2 h8z"/>
+        </g>
+        <circle cx="84" cy="10" r="16" fill="none" stroke="#0f1a3a" stroke-width="1.6"/>
       </g></g></svg>
     </div>
     <div class="lo-word" id="loWord"></div>
@@ -192,9 +204,9 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 <div class="fringe top" aria-hidden="true"></div>
 <div class="scarf">
   <header class="match">
-    <div class="side">HOME<small>Metrica replay</small></div>
+    <div class="side">HOME<small>Replay</small></div>
     <div class="scoreline"><div id="score" aria-label="Score"></div><div class="clock num" id="clock">0'00</div></div>
-    <div class="side away">AWAY<small id="speedLabel">10× speed</small></div>
+    <div class="side away">AWAY<small id="halfLabel">1st half</small></div>
   </header>
   <div class="ctrl">
     <button id="play" aria-label="Play"></button>
@@ -215,8 +227,10 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         <button class="chip">Which side are we exposed on?</button>
         <button class="chip">Should the manager make a change?</button>
       </div>
+      <div class="patch hint" id="hint"><p class="empty">Ask anything about the match. Answers only use what has happened so far, never the future.</p></div>
       <div class="patch navy" id="answerPatch" hidden>
         <div class="answer" id="answer"></div>
+        <button class="more" id="more" hidden>More</button>
         <div class="futures" id="futures"></div>
         <div class="foot" id="answerFoot"></div>
       </div>
@@ -339,7 +353,7 @@ function render(s) {
   $("play").innerHTML = s.playing ? ICON.pause : ICON.play;
   $("play").setAttribute("aria-label", s.playing ? "Pause" : "Play");
   $("play").classList.toggle("on", s.playing);
-  $("speed").textContent = `${s.speed}×`; $("speedLabel").textContent = `${s.speed}× speed`;
+  $("speed").textContent = `${s.speed}×`; $("halfLabel").textContent = s.clock.t >= s.clock.duration ? "Full time" : s.clock.period === 1 ? "1st half" : "2nd half";
 
   // predict
   const locked = new Set(s.predictions.filter((p) => p.status === "locked").map((p) => p.card_type));
@@ -401,11 +415,16 @@ $("voice").onclick = () => {
 // ---------- ask ----------
 const traceLink = (r) => r.trace_url ? `<a href="${r.trace_url}" target="_blank" rel="noopener">Langfuse trace</a>` : "";
 function showAnswer(text, foot = "", futures = "") {
-  $("answerPatch").hidden = false;
-  $("answer").classList.remove("wait");
-  $("answer").textContent = text; $("futures").innerHTML = futures; $("answerFoot").innerHTML = foot;
+  $("answerPatch").hidden = false; $("hint").hidden = true;
+  const a = $("answer"); a.classList.remove("wait", "open");
+  const m = String(text).match(/^(.+?[.!?:])\s+([\s\S]+)$/);
+  const lead = m ? m[1] : text, body = m ? m[2] : "";
+  a.innerHTML = `<span class="lead">${esc(lead)}</span>${body ? `<span class="body">${esc(body)}</span>` : ""}`;
+  $("more").hidden = true;
+  requestAnimationFrame(() => { const b = a.querySelector(".body"); $("more").hidden = !(b && b.scrollHeight > b.clientHeight + 2); });
+  $("futures").innerHTML = futures; $("answerFoot").innerHTML = foot;
 }
-function waiting(msg) { $("answerPatch").hidden = false; $("answer").classList.add("wait"); $("answer").textContent = msg; $("futures").innerHTML = ""; $("answerFoot").innerHTML = ""; }
+function waiting(msg) { $("hint").hidden = true; $("more").hidden = true; $("answerPatch").hidden = false; $("answer").classList.add("wait"); $("answer").textContent = msg; $("futures").innerHTML = ""; $("answerFoot").innerHTML = ""; }
 
 function futuresHTML(sim) {
   if (!sim?.ok || !sim.results?.length) return "";
@@ -430,6 +449,7 @@ async function ask(q) {
   } catch (e) { showAnswer(`Couldn't get an answer: ${e.message}. Try again.`); }
   busy = false;
 }
+$("more").onclick = () => { $("answer").classList.add("open"); $("more").hidden = true; };
 $("q").onkeydown = (e) => { if (e.key === "Enter") ask($("q").value.trim()); };
 document.querySelectorAll(".chip").forEach((c) => c.onclick = () => ask(c.textContent));
 

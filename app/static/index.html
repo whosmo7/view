@@ -382,7 +382,8 @@ function render(s) {
   });
 
   // commentary
-  const moments = s.moments || [];
+  if (!("moments" in s)) { $("feed").innerHTML = `<li><span></span><p class="empty">Commentary needs the latest server. Restart it and reload this page.</p></li>`; return; }
+  const moments = s.moments;
   if (seenMoments === null) seenMoments = new Set(moments.map((m) => m.id));
   const fresh = moments.filter((m) => !seenMoments.has(m.id)).reverse();
   fresh.forEach((m) => { seenMoments.add(m.id); say(m.text); });

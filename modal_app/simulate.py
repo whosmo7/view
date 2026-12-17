@@ -1,13 +1,16 @@
-"""Parallel match-scenario simulation on Modal.
+"""Parallel "what next?" match simulation on Modal GPUs.
 
-One call of `simulate_scenario` = one scenario (e.g. current lineup vs a substitution).
-Fan out with `simulate_scenario.map(scenarios)`. Each call runs a vectorised batch of
-rollouts with torch on a GPU (falls back to CPU if no GPU is attached).
+One call of `simulate_scenario` = one scenario (current shape, a substitution, a tactical tweak).
+The backend fans scenarios out with `simulate_scenario.map(scenarios)`, so every scenario runs
+in its own GPU container at the same time. Inside each call, torch runs N_ROLLOUTS futures
+as one vectorised batch on the GPU.
 
-    uv run modal run modal_app/simulate.py      # test from your laptop
+Inputs are transparent per-minute rates built from revealed match data (see app/scenarios.py).
+Each rollout first samples its own rates from a Gamma distribution (more evidence = tighter),
+then simulates the next `horizon_min` minutes in 10-second steps.
+
+    uv run modal run modal_app/simulate.py      # quick test with made-up rates
     uv run modal deploy modal_app/simulate.py   # make it callable from the backend
-
-Milestone 2 in docs/PLAN.md replaces the toy model below with features from the replay.
 """
 
 import modal
@@ -15,55 +18,95 @@ import modal
 APP_NAME = "view-sim"
 app = modal.App(APP_NAME)
 
-image = modal.Image.debian_slim(python_version="3.12").pip_install("numpy", "torch")
+image = modal.Image.debian_slim(python_version="3.12").pip_install("torch==2.*", "numpy")
 
-N_ROLLOUTS = 20_000
+N_ROLLOUTS = 100_000
+STEPS_PER_MIN = 6
 
 
-@app.function(image=image, gpu="T4", timeout=120)
+@app.function(image=image, gpu="T4", timeout=180, scaledown_window=900)
 def simulate_scenario(scenario: dict) -> dict:
-    """Roll out `N_ROLLOUTS` short futures for one scenario and aggregate them.
-
-    scenario: {"name": str, "horizon_min": int, "fatigue_index": float (0..1),
-               "width_m": float, "change": str | None}
-    """
+    """scenario = {
+        "name": str, "label": str, "horizon_min": int, "team": "Home"|"Away", "seed": int,
+        "rates": {"team_shot", "opp_shot", "opp_entry_left", "opp_entry_centre", "opp_entry_right"} per minute,
+        "evidence": {same keys: number of observed events behind each rate},
+        "conversion": float  (goal probability per shot)
+    }"""
     import time
-    import zlib
 
     import torch
 
     t0 = time.time()
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    g = torch.Generator(device=device).manual_seed(zlib.crc32(scenario.get("name", "").encode()))
+    g = torch.Generator(device=device).manual_seed(int(scenario.get("seed", 7)))
+    n, steps = N_ROLLOUTS, int(scenario["horizon_min"]) * STEPS_PER_MIN
+    dt = 1.0 / STEPS_PER_MIN
 
-    horizon = int(scenario.get("horizon_min", 10))
-    fatigue = float(scenario.get("fatigue_index", 0.5))
-    width = float(scenario.get("width_m", 45.0))
-    fresh_legs = 0.35 if scenario.get("change") else 0.0
+    def sample_rate(key: str) -> torch.Tensor:
+        # Gamma(k, rate/k): mean = rate, spread shrinks as evidence k grows.
+        rate = max(float(scenario["rates"][key]), 1e-4)
+        k = max(float(scenario["evidence"].get(key, 1)), 1.0)
+        conc = torch.full((n,), k, device=device)
+        return torch._standard_gamma(conc, generator=g) * (rate / k)
 
-    # Toy, transparent model: chance per minute the tired flank concedes a dangerous entry.
-    base = 0.02 + 0.05 * max(0.0, fatigue - fresh_legs) + 0.0008 * max(0.0, width - 40.0)
-    events = torch.rand((N_ROLLOUTS, horizon), generator=g, device=device) < base
-    conceded = events.any(dim=1).float()
-    first = torch.where(events.any(dim=1), events.float().argmax(dim=1).float(), torch.full((N_ROLLOUTS,), float("nan"), device=device))
+    keys = ["team_shot", "opp_shot", "opp_entry_left", "opp_entry_centre", "opp_entry_right"]
+    rates = torch.stack([sample_rate(k) for k in keys], dim=1)                  # (n, 5)
+    p_step = 1 - torch.exp(-rates * dt)                                        # (n, 5)
+    u = torch.rand((n, steps, len(keys)), generator=g, device=device)
+    hits = u < p_step[:, None, :]                                              # (n, steps, 5)
+
+    team_shots = hits[:, :, 0]
+    opp_shots = hits[:, :, 1]
+    conv = float(scenario.get("conversion", 0.11))
+    team_goals = (torch.rand(team_shots.shape, generator=g, device=device) < conv) & team_shots
+    opp_goals = (torch.rand(opp_shots.shape, generator=g, device=device) < conv) & opp_shots
+
+    # Who shoots first? (index of first shot, steps if none)
+    big = torch.full((n,), steps, device=device)
+    first_team = torch.where(team_shots.any(1), team_shots.float().argmax(1), big)
+    first_opp = torch.where(opp_shots.any(1), opp_shots.float().argmax(1), big)
+    entries = hits[:, :, 2:].sum(1).float()                                    # (n, 3)
+
+    def pct(x):
+        return round(float(x.float().mean().item()), 3)
+
+    def band(x):
+        q = torch.quantile(x.float()[:20000], torch.tensor([0.1, 0.9], device=device))
+        return [round(float(q[0]), 1), round(float(q[1]), 1)]
 
     return {
-        "scenario": scenario.get("name"),
-        "change": scenario.get("change"),
-        "rollouts": N_ROLLOUTS,
-        "p_dangerous_entry": round(conceded.mean().item(), 3),
-        "median_minute_of_first_entry": None if conceded.sum() == 0 else round(first.nanmedian().item(), 1),
-        "device": device,
+        "name": scenario["name"],
+        "label": scenario.get("label", scenario["name"]),
+        "team": scenario.get("team"),
+        "horizon_min": scenario["horizon_min"],
+        "rollouts": n,
+        "p_team_shot": pct(team_shots.any(1)),
+        "p_opp_shot": pct(opp_shots.any(1)),
+        "p_team_goal": pct(team_goals.any(1)),
+        "p_opp_goal": pct(opp_goals.any(1)),
+        "next_shot": {
+            "team": pct(first_team < first_opp),
+            "opp": pct(first_opp < first_team),
+            "none": pct((first_team == steps) & (first_opp == steps)),
+        },
+        "opp_entries_expected": {
+            "left": round(float(entries[:, 0].mean()), 2),
+            "centre": round(float(entries[:, 1].mean()), 2),
+            "right": round(float(entries[:, 2].mean()), 2),
+        },
+        "opp_entries_left_80pct_band": band(entries[:, 0]),
+        "device": torch.cuda.get_device_name(0) if device == "cuda" else "cpu",
         "elapsed_s": round(time.time() - t0, 3),
     }
 
 
 @app.local_entrypoint()
 def main():
+    base = {"horizon_min": 10, "team": "Home", "conversion": 0.11,
+            "evidence": {"team_shot": 6, "opp_shot": 2, "opp_entry_left": 5, "opp_entry_centre": 5, "opp_entry_right": 4}}
     scenarios = [
-        {"name": "current-lineup", "horizon_min": 10, "fatigue_index": 0.8, "width_m": 52, "change": None},
-        {"name": "sub-left-back", "horizon_min": 10, "fatigue_index": 0.8, "width_m": 52, "change": "Home LB off, fresh LB on"},
-        {"name": "narrow-shape", "horizon_min": 10, "fatigue_index": 0.8, "width_m": 42, "change": None},
+        {**base, "name": "current", "seed": 1, "rates": {"team_shot": 0.2, "opp_shot": 0.07, "opp_entry_left": 0.6, "opp_entry_centre": 0.5, "opp_entry_right": 0.4}},
+        {**base, "name": "sub-tired-left", "seed": 2, "rates": {"team_shot": 0.2, "opp_shot": 0.06, "opp_entry_left": 0.4, "opp_entry_centre": 0.5, "opp_entry_right": 0.4}},
     ]
-    for result in simulate_scenario.map(scenarios):
-        print(result)
+    for r in simulate_scenario.map(scenarios):
+        print(r)

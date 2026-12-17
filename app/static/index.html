@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>View · Matchday Voice League</title>
+<style>
+  :root {
+    --bg: #0d1210; --panel: #151c19; --line: #25302b; --ink: #eef2ee; --mute: #8fa198;
+    --home: #f2c14e; --away: #6ec1ff; --good: #5ad19a; --bad: #ff7a6b; --accent: #f2c14e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 18px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+  .brand { font-weight: 800; letter-spacing: .02em; font-size: 17px; }
+  .brand small { color: var(--mute); font-weight: 500; margin-left: 6px; }
+  .scoreboard { white-space: nowrap; display: flex; align-items: baseline; gap: 10px; margin-left: auto; font-variant-numeric: tabular-nums; }
+  .scoreboard .team { font-weight: 700; }
+  .scoreboard .home { color: var(--home); } .scoreboard .away { color: var(--away); }
+  .scoreboard .goals { font-size: 26px; font-weight: 800; }
+  .clock { font-size: 22px; font-weight: 700; min-width: 74px; text-align: right; font-variant-numeric: tabular-nums; }
+  .controls { display: flex; gap: 6px; }
+  button { background: #1f2925; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 7px 11px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--mute); }
+  button.primary { background: var(--accent); color: #1b1606; border-color: var(--accent); font-weight: 700; }
+  button:disabled { opacity: .5; cursor: default; }
+  main { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(360px, 1fr); gap: 16px; padding: 16px 20px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--mute); margin: 0 0 10px; font-weight: 700; }
+  canvas { width: 100%; aspect-ratio: 105 / 68; display: block; border-radius: 8px; }
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .insight { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+  .stat { background: #111714; border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+  .stat .k { color: var(--mute); font-size: 12px; } .stat .v { font-size: 18px; font-weight: 700; }
+  .events { margin: 12px 0 0; padding: 0; list-style: none; color: var(--mute); font-size: 13px; }
+  .events li { padding: 3px 0; border-top: 1px dashed var(--line); }
+  .events b.Home { color: var(--home); } .events b.Away { color: var(--away); }
+  .ask { display: flex; gap: 8px; }
+  .ask input { flex: 1; background: #0f1512; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; font: inherit; }
+  .mic.on { background: var(--bad); border-color: var(--bad); color: #fff; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { font-size: 12px; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--line); background: #111714; color: var(--mute); cursor: pointer; }
+  .answer { margin-top: 12px; font-size: 15px; min-height: 22px; }
+  .meta { margin-top: 6px; font-size: 12px; color: var(--mute); }
+  .meta a { color: var(--accent); }
+  .sim-row { display: grid; grid-template-columns: 170px 1fr 48px; align-items: center; gap: 8px; margin: 5px 0; font-size: 13px; }
+  .bar { height: 10px; background: #0f1512; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); }
+  .bar i { display: block; height: 100%; background: var(--bad); }
+  .bar.good i { background: var(--good); }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-bottom: 8px; background: #111714; }
+  .card .q { font-weight: 600; } .card .tag { font-size: 11px; color: var(--mute); text-transform: uppercase; letter-spacing: .06em; }
+  .card .opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .card .rule { font-size: 12px; color: var(--mute); margin-top: 6px; }
+  .pred { font-size: 13px; padding: 6px 0; border-top: 1px dashed var(--line); display: flex; justify-content: space-between; gap: 8px; }
+  .pred .ok { color: var(--good); font-weight: 700; } .pred .no { color: var(--bad); font-weight: 700; } .pred .wait { color: var(--mute); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  td { padding: 5px 4px; border-top: 1px solid var(--line); } td.pts { text-align: right; font-weight: 700; }
+  tr.me td { color: var(--accent); font-weight: 700; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .toast { position: fixed; right: 20px; bottom: 20px; background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; padding: 12px 14px; max-width: 360px; display: none; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">VIEW <small>Matchday Voice League · Metrica sample match (replay)</small></div>
+  <div class="controls">
+    <button id="play" class="primary">▶ Play</button>
+    <button data-speed="1">1×</button><button data-speed="10">10×</button><button data-speed="60">60×</button>
+    <button data-jump="60">+1′</button><button data-jump="300">+5′</button>
+  </div>
+  <div class="scoreboard">
+    <span class="team home">HOME</span><span class="goals" id="score">0 – 0</span><span class="team away">AWAY</span>
+    <span class="clock" id="clock">0'00</span>
+  </div>
+</header>
+
+<main>
+  <div class="col">
+    <section class="panel">
+      <h2>Pitch <span id="dir" style="text-transform:none;letter-spacing:0"></span></h2>
+      <canvas id="pitch" width="1050" height="680"></canvas>
+      <div class="insight">
+        <div class="stat"><div class="k">Biggest workload drop (Home, last 10′)</div><div class="v" id="tired">–</div></div>
+        <div class="stat"><div class="k">Away entries into our third, by side</div><div class="v" id="entries">–</div></div>
+        <div class="stat"><div class="k">Home width · line height</div><div class="v" id="shape">–</div></div>
+      </div>
+      <ul class="events" id="events"></ul>
+    </section>
+    <section class="panel">
+      <h2>What-if futures on Modal (next 10′, Home perspective)</h2>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button id="simBtn">Run parallel futures</button>
+        <span class="meta" id="simMeta">5 scenarios × 100,000 GPU rollouts, fanned out with Modal <code>.map()</code></span>
+      </div>
+      <div id="sim" style="margin-top:10px"></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="panel">
+      <h2>Ask the match</h2>
+      <div class="ask">
+        <button id="mic" class="mic" title="Ask by voice">🎙</button>
+        <input id="q" placeholder="Why is our left side exposed?" autocomplete="off">
+        <button id="askBtn" class="primary">Ask</button>
+      </div>
+      <div class="chips">
+        <span class="chip">Who looks tired?</span>
+        <span class="chip">Why is our left side exposed?</span>
+        <span class="chip">Should the manager make a change?</span>
+      </div>
+      <div class="answer" id="answer"></div>
+      <div class="meta" id="answerMeta"></div>
+    </section>
+    <div class="grid2">
+      <section class="panel">
+        <h2>Predict</h2>
+        <div id="cards"></div>
+        <div id="preds"></div>
+      </section>
+      <section class="panel">
+        <h2>Mini-league</h2>
+        <table id="league"></table>
+        <div class="meta">Ana, Kofi, Priya and Sam are seeded demo friends.</div>
+      </section>
+    </div>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let SID = null, STATE = null, busy = false;
+const USER = { user_id: "you", name: "You" };
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+  return r.json();
+}
+
+// ---------- pitch ----------
+const cv = $("pitch"), ctx = cv.getContext("2d");
+const W = cv.width, H = cv.height, sx = (x) => (x + 52.5) / 105 * W, sy = (y) => (34 - y) / 68 * H;
+function drawPitch(frame, tiredIds) {
+  ctx.fillStyle = "#1d4d33"; ctx.fillRect(0, 0, W, H);
+  for (let i = 0; i < 10; i++) if (i % 2) { ctx.fillStyle = "#1f5236"; ctx.fillRect(i * W / 10, 0, W / 10, H); }
+  ctx.strokeStyle = "rgba(255,255,255,.65)"; ctx.lineWidth = 2;
+  ctx.strokeRect(4, 4, W - 8, H - 8);
+  ctx.beginPath(); ctx.moveTo(W / 2, 4); ctx.lineTo(W / 2, H - 4); ctx.stroke();
+  ctx.beginPath(); ctx.arc(W / 2, H / 2, 9.15 / 105 * W, 0, 7); ctx.stroke();
+  for (const s of [-1, 1]) {
+    const bx = s < 0 ? 4 : W - 4, pw = 16.5 / 105 * W, ph = 40.3 / 68 * H, gw = 5.5 / 105 * W, gh = 18.3 / 68 * H;
+    ctx.strokeRect(s < 0 ? bx : bx - pw, (H - ph) / 2, pw, ph);
+    ctx.strokeRect(s < 0 ? bx : bx - gw, (H - gh) / 2, gw, gh);
+  }
+  if (!frame) return;
+  const dot = (p, color) => {
+    const tired = tiredIds.includes(p.id);
+    ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), 11, 0, 7); ctx.fillStyle = color; ctx.fill();
+    if (tired) { ctx.lineWidth = 4; ctx.strokeStyle = "#ff7a6b"; ctx.stroke(); ctx.lineWidth = 2; }
+    ctx.fillStyle = "#0d1210"; ctx.font = "bold 11px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(p.id.split(" ")[1], sx(p.x), sy(p.y) + 0.5);
+  };
+  frame.home.forEach((p) => dot(p, "#f2c14e"));
+  frame.away.forEach((p) => dot(p, "#6ec1ff"));
+  if (frame.ball) { ctx.beginPath(); ctx.arc(sx(frame.ball.x), sy(frame.ball.y), 6, 0, 7); ctx.fillStyle = "#fff"; ctx.fill(); ctx.strokeStyle = "#000"; ctx.stroke(); }
+}
+
+// ---------- render ----------
+function render(s) {
+  STATE = s;
+  $("clock").textContent = s.clock.label;
+  $("score").textContent = `${s.score.Home} – ${s.score.Away}`;
+  $("play").textContent = s.playing ? "❚❚ Pause" : "▶ Play";
+  document.querySelectorAll("[data-speed]").forEach((b) => b.style.borderColor = +b.dataset.speed === s.speed ? "var(--accent)" : "");
+  const ins = s.insight;
+  $("dir").textContent = `· Home attacking ${ins.attacking === "right" ? "→" : "←"}`;
+  const t = ins.most_tired[0];
+  $("tired").textContent = t ? `${t.player} −${t.workload_drop_pct}%` : "–";
+  $("entries").textContent = `L ${ins.opp_entries.left} · C ${ins.opp_entries.centre} · R ${ins.opp_entries.right}`;
+  $("shape").textContent = `${ins.width_m} m · ${ins.line_m} m`;
+  drawPitch(s.frame, ins.most_tired.slice(0, 2).map((p) => p.player));
+  $("events").innerHTML = s.recent_events.slice(0, 5).map((e) => `<li>${e.minute} <b class="${e.team}">${e.team}</b> ${e.type.toLowerCase()}${e.subtype ? " · " + e.subtype.toLowerCase() : ""}${e.player && e.type !== "SUBSTITUTION" ? " · " + e.player : ""}</li>`).join("");
+
+  const lockedTypes = new Set(s.predictions.filter((p) => p.status === "locked").map((p) => p.card_type));
+  $("cards").innerHTML = s.cards.filter((c) => !lockedTypes.has(c.card_id)).map((c) => `
+    <div class="card"><div class="tag">${c.type.replace("_", " ")} · ${c.points} pts</div>
+      <div class="q">${c.question}</div>
+      <div class="opts">${c.choices.map((ch) => `<button data-card="${c.card_id}" data-choice="${ch}">${ch}</button>`).join("")}</div>
+      <div class="rule">${c.rule}</div></div>`).join("") || `<div class="meta">All cards locked in. Advance the replay to resolve them.</div>`;
+  $("preds").innerHTML = s.predictions.map((p) => `<div class="pred"><span>${p.question}<br><b>${p.choice}</b></span>${
+    p.status === "locked" ? `<span class="wait">locked</span>` : p.awarded ? `<span class="ok">+${p.awarded}</span>` : `<span class="no">✗ ${p.outcome}</span>`}</div>`).join("");
+  $("league").innerHTML = s.leaderboard.map((r, i) => `<tr class="${r.user_id === USER.user_id ? "me" : ""}"><td>${i + 1}</td><td>${r.name}</td><td class="pts">${r.points}</td></tr>`).join("");
+  s.newly_resolved.forEach((p) => toast(p.awarded ? `✅ ${p.question} → ${p.outcome}. +${p.awarded} pts` : `❌ ${p.question} → ${p.outcome}`));
+}
+
+function toast(msg) { const el = $("toast"); el.textContent = msg; el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = "none", 5000); }
+
+async function poll() {
+  try { render(await api(`/api/session/${SID}/state`)); } catch (e) { console.error(e); }
+  setTimeout(poll, 400);
+}
+
+// ---------- actions ----------
+$("play").onclick = () => api(`/api/session/${SID}/control`, { action: STATE?.playing ? "pause" : "play" });
+document.querySelectorAll("[data-speed]").forEach((b) => b.onclick = () => api(`/api/session/${SID}/control`, { action: "speed", value: +b.dataset.speed }));
+document.querySelectorAll("[data-jump]").forEach((b) => b.onclick = () => api(`/api/session/${SID}/control`, { action: "jump", value: +b.dataset.jump }));
+$("cards").onclick = async (e) => {
+  const b = e.target.closest("button[data-card]"); if (!b) return;
+  try { const r = await api(`/api/session/${SID}/predict`, { card_id: b.dataset.card, choice: b.dataset.choice }); toast(`🔒 Locked: ${r.choice}`); }
+  catch (err) { toast(err.message); }
+};
+
+function traceLink(r) { return r.trace_url ? ` · <a href="${r.trace_url}" target="_blank">Langfuse trace ↗</a>` : r.trace_id ? ` · trace ${r.trace_id.slice(0, 8)}` : " · tracing off (no Langfuse keys)"; }
+
+function renderSim(sim) {
+  if (!sim || !sim.ok) { $("sim").innerHTML = `<div class="meta">Modal unavailable: ${sim?.error || "no result"}</div>`; return; }
+  const base = sim.results[0];
+  $("sim").innerHTML = `<div class="sim-row" style="color:var(--mute)"><span>scenario</span><span>P(Away scores in 10′)</span><span></span></div>` +
+    sim.results.map((r) => `<div class="sim-row"><span>${r.label}</span>
+      <div class="bar ${r.p_opp_goal < base.p_opp_goal - 0.002 ? "good" : ""}"><i style="width:${Math.min(100, r.p_opp_goal * 400)}%"></i></div>
+      <span>${(r.p_opp_goal * 100).toFixed(1)}%</span></div>`).join("") +
+    `<div class="meta">${sim.results.length} scenarios in parallel · ${sim.results[0].rollouts.toLocaleString()} rollouts each · ${sim.results[0].device}${traceLink(sim)}</div>`;
+}
+
+$("simBtn").onclick = async () => {
+  $("simBtn").disabled = true; $("simMeta").textContent = "Running on Modal GPUs…";
+  try { renderSim(await api(`/api/session/${SID}/simulate`, {})); $("simMeta").textContent = `Simulated at ${STATE.clock.label}`; }
+  catch (e) { $("simMeta").textContent = e.message; }
+  $("simBtn").disabled = false;
+};
+
+async function ask(q) {
+  if (!q || busy) return; busy = true;
+  $("q").value = q; $("answer").textContent = "Thinking with the match data…"; $("answerMeta").textContent = "";
+  try {
+    const r = await api(`/api/session/${SID}/ask`, { question: q });
+    $("answer").textContent = r.answer;
+    $("answerMeta").innerHTML = `Answered at ${r.evidence.clock} · source: ${r.answer_source} · grounded ${Math.round(r.grounded * 100)}%${r.simulation ? " · used Modal simulation" : ""}${traceLink(r)}`;
+    if (r.simulation) renderSim(r.simulation);
+    if ("speechSynthesis" in window) { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(r.answer)); }
+  } catch (e) { $("answer").textContent = e.message; }
+  busy = false;
+}
+$("askBtn").onclick = () => ask($("q").value.trim());
+$("q").onkeydown = (e) => { if (e.key === "Enter") ask($("q").value.trim()); };
+document.querySelectorAll(".chip").forEach((c) => c.onclick = () => ask(c.textContent));
+
+// Voice input: progressive enhancement, text stays the fallback.
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SR) { $("mic").disabled = true; $("mic").title = "Voice input not supported in this browser - type instead"; }
+else {
+  const rec = new SR(); rec.lang = "en-GB"; rec.interimResults = false;
+  rec.onresult = (e) => ask(e.results[0][0].transcript);
+  rec.onend = () => $("mic").classList.remove("on");
+  $("mic").onclick = () => { $("mic").classList.add("on"); rec.start(); };
+}
+
+(async () => {
+  const start = +(new URLSearchParams(location.search).get("t") || 0);
+  SID = (await api("/api/session", { ...USER, start_t: start })).session_id;
+  poll();
+})();
+</script>
+</body>
+</html>

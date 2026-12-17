@@ -33,20 +33,31 @@ uv run uvicorn app.main:app --reload
 | Path | What |
 |---|---|
 | `app/tracing.py` | Langfuse client (langfuse 5.x), loaded before anything else |
-| `app/main.py` | FastAPI: `/api/ask` = one trace with match-state, features, Modal simulation, Claude answer, scores |
+| `app/match.py` | Metrica loader, replay boundary, workload/shape features, resolution helpers |
+| `app/scenarios.py` | Features → transparent scenario rates → Modal fan-out |
+| `app/agent.py` | The assistant: one Langfuse trace per question (retriever, tool, generation, evaluator) |
+| `app/league.py` | Prediction cards, scoring, SQLite mini-league |
+| `app/main.py` | FastAPI: replay sessions, ask, simulate, predict; traces prediction submit/resolve |
+| `app/static/index.html` | One-screen UI: pitch, ask (voice + text), Modal futures, cards, league |
 | `modal_app/simulate.py` | One scenario per call on a GPU, fanned out with `.map()` |
 | `scripts/fetch_data.sh` | Downloads the Metrica sample match |
 | `scripts/smoke_trace.py` | Sends a real trace through `/api/ask` |
 
 ## Status
 
-- [x] Repo, plan, context, Langfuse tracing on the ask path from day one
-- [x] Modal parallel simulation function (toy model)
-- [ ] M1 Replay from Metrica data with a hard replay boundary
-- [ ] M2 Real features → Modal scenarios
-- [ ] M3 Claude answer + voice
-- [ ] M4 Prediction cards, scoring, leaderboard (traced + scored)
-- [ ] M5 Demo polish
+- [x] M1 Replay of Metrica Sample_Game_1 with a server-owned clock and a hard replay boundary
+- [x] M2 Workload (fatigue proxy), shape and entry features → 5 scenarios × 100k rollouts on Modal T4 GPUs via `.map()`
+- [x] M3 Assistant (Claude, with a rule-based fallback) + voice in/out, traced in Langfuse with a grounding evaluator
+- [x] M4 Three data-resolvable prediction cards, scoring, seeded mini-league, traced and scored
+- [ ] M5 Demo polish, Modal Sandbox for custom what-ifs (stretch)
+
+## Demo path
+
+Open `http://localhost:8000/?t=1500` (starts the replay at 25'):
+1. Ask "Why is our left side exposed?" then "Should the manager make a change?" (runs Modal).
+2. Lock "Who is the next Home player to come off?" on the most tired player.
+3. Press +5′ twice: Home 1 comes off at 31′, the card resolves and the league updates.
+4. Open the Langfuse trace link under the answer.
 
 ## Data
 

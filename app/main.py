@@ -1,137 +1,210 @@
 """Backend for View / Matchday Voice League.
 
-One fan question = one Langfuse trace:
-  fan-question (span, root)
-    match-state      (retriever)  only data up to replay time
-    feature-summary  (span)       transparent workload / shape indicators
-    modal-simulation (tool)       parallel scenario rollouts on Modal
-    claude-answer    (generation) grounded answer
-  + scores: grounded, simulation_completed
-
-The match-state and features are stubs until Milestone 1/2 of docs/PLAN.md.
+The server owns the replay clock for each session, so neither the assistant nor the prediction
+UI can see past the current replay time. Langfuse traces:
+  fan-question, what-if-simulation  (app/agent.py)
+  prediction-submitted, prediction-resolved  (below) + score "prediction_correct" on the submit trace
 """
 
 from app.tracing import LANGFUSE_ENABLED, langfuse, propagate_attributes, trace_url  # noqa: I001  (loads .env first)
 
-import os
+import time
 import uuid
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-MATCH_ID = "metrica-sample-game-1"
-MODEL = os.getenv("VIEW_MODEL", "claude-sonnet-5-5")
-MODAL_APP_NAME = os.getenv("MODAL_APP_NAME", "view-sim")
+from app import league
+from app.agent import MODEL, ask as agent_ask, simulate as agent_simulate
+from app.match import MATCH_ID, get_match
 
 app = FastAPI(title="View: Matchday Voice League")
+STATIC = Path(__file__).resolve().parent / "static"
+SESSIONS: dict[str, dict] = {}
 
 
-class AskRequest(BaseModel):
+# ---------- replay sessions (server-owned clock) ----------
+
+def _now_t(s: dict) -> float:
+    m = get_match()
+    t = s["t_base"] + ((time.time() - s["wall_base"]) * s["speed"] if s["playing"] else 0.0)
+    if t >= m.duration:
+        t, s["playing"] = m.duration, False
+        s["t_base"], s["wall_base"] = t, time.time()
+    return t
+
+
+def _session(sid: str) -> dict:
+    if sid not in SESSIONS:
+        raise HTTPException(404, "unknown session")
+    return SESSIONS[sid]
+
+
+class NewSession(BaseModel):
+    user_id: str = "you"
+    name: str = "You"
+    start_t: float = 0.0
+
+
+class Control(BaseModel):
+    action: str             # play | pause | speed | jump
+    value: float = 0.0
+
+
+class Ask(BaseModel):
     question: str
-    replay_time_s: float = 0.0
-    user_id: str = "demo-fan"
-    session_id: str | None = None
 
 
-# ---------- steps (replace stubs as milestones land) ----------
-
-def get_match_state(replay_time_s: float) -> dict:
-    """Milestone 1: read data/Sample_Game_1 and return only frames/events <= replay_time_s."""
-    return {"match_id": MATCH_ID, "replay_time_s": replay_time_s, "score": "0-0", "recent_events": [], "stub": True}
+class Predict(BaseModel):
+    card_id: str
+    choice: str
 
 
-def summarise_features(state: dict) -> dict:
-    """Milestone 2: workload, speed drop (fatigue proxy), width, line height from tracking."""
-    return {"fatigue_index_home_left": 0.8, "home_width_m": 52.0, "stub": True}
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html")
 
-
-def run_simulation(features: dict) -> dict:
-    scenarios = [
-        {"name": "current-lineup", "horizon_min": 10, "fatigue_index": features["fatigue_index_home_left"], "width_m": features["home_width_m"], "change": None},
-        {"name": "sub-left-back", "horizon_min": 10, "fatigue_index": features["fatigue_index_home_left"], "width_m": features["home_width_m"], "change": "fresh LB"},
-    ]
-    try:
-        import modal
-
-        fn = modal.Function.from_name(MODAL_APP_NAME, "simulate_scenario")
-        return {"ok": True, "scenarios": list(fn.map(scenarios))}
-    except Exception as e:  # keep the demo alive; the trace shows the failure
-        return {"ok": False, "error": f"{type(e).__name__}: {e}", "scenarios": []}
-
-
-def answer_with_claude(question: str, evidence: dict) -> tuple[str, dict]:
-    """Returns (answer, usage). Falls back to a canned answer if no API key."""
-    system = (
-        "You are a matchday assistant. Answer in 2-3 short sentences using ONLY the evidence JSON. "
-        "Quote the numbers you rely on. Fatigue is an estimate, never a medical claim. "
-        "If the evidence cannot answer, say so."
-    )
-    if not os.getenv("ANTHROPIC_API_KEY"):
-        return "(no ANTHROPIC_API_KEY set) Evidence: " + str(evidence)[:300], {}
-    import anthropic
-
-    msg = anthropic.Anthropic().messages.create(
-        model=MODEL,
-        max_tokens=300,
-        system=system,
-        messages=[{"role": "user", "content": f"Question: {question}\n\nEvidence: {evidence}"}],
-    )
-    text = "".join(b.text for b in msg.content if b.type == "text")
-    return text, {"input": msg.usage.input_tokens, "output": msg.usage.output_tokens}
-
-
-# ---------- routes ----------
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "langfuse": LANGFUSE_ENABLED, "model": MODEL}
+    return {"ok": True, "langfuse": LANGFUSE_ENABLED, "model": MODEL, "match": MATCH_ID}
 
 
-@app.post("/api/ask")
-def ask(req: AskRequest):
-    session_id = req.session_id or f"replay-{uuid.uuid4().hex[:8]}"
+@app.post("/api/session")
+def new_session(req: NewSession):
+    get_match()
+    sid = f"replay-{uuid.uuid4().hex[:8]}"
+    SESSIONS[sid] = {"user_id": req.user_id, "name": req.name, "t_base": req.start_t, "wall_base": time.time(),
+                     "playing": False, "speed": 10.0, "resolved_seen": []}
+    league.ensure_user(req.user_id, req.name)
+    return {"session_id": sid}
+
+
+@app.post("/api/session/{sid}/control")
+def control(sid: str, req: Control):
+    s = _session(sid)
+    m = get_match()
+    t = _now_t(s)
+    if req.action == "play":
+        s["playing"] = True
+    elif req.action == "pause":
+        s["playing"] = False
+    elif req.action == "speed":
+        s["speed"] = max(1.0, min(req.value, 120.0))
+    elif req.action == "jump":   # forward only: no rewinding to change a prediction
+        t = min(t + max(req.value, 0.0), m.duration)
+    else:
+        raise HTTPException(400, "unknown action")
+    s["t_base"], s["wall_base"] = t, time.time()
+    return {"t": t, "playing": s["playing"], "speed": s["speed"]}
+
+
+_feat_cache: dict[int, dict] = {}
+
+
+def _features(t: float) -> dict:
+    key = int(t // 5)
+    if key not in _feat_cache:
+        _feat_cache.clear() if len(_feat_cache) > 500 else None
+        _feat_cache[key] = get_match().features(key * 5)
+    return _feat_cache[key]
+
+
+def _trace_resolution(sid: str, s: dict, p: dict) -> None:
+    correct = p["awarded"] > 0
     with langfuse.start_as_current_observation(
-        as_type="span", name="fan-question", input={"question": req.question, "replay_time_s": req.replay_time_s}
-    ) as root:
-        with propagate_attributes(
-            user_id=req.user_id,
-            session_id=session_id,
-            metadata={"match_id": MATCH_ID, "replay_time_s": str(req.replay_time_s)},
-            tags=["ask", MATCH_ID],
-            trace_name="fan-question",
-        ):
-            with langfuse.start_as_current_observation(as_type="retriever", name="match-state", input={"replay_time_s": req.replay_time_s}) as obs:
-                state = get_match_state(req.replay_time_s)
-                obs.update(output=state)
+        as_type="span", name="prediction-resolved",
+        input={"question": p["question"], "choice": p["choice"], "rule": p["rule"]},
+    ) as root, propagate_attributes(
+        user_id=s["user_id"], session_id=sid, trace_name="prediction-resolved", tags=["prediction", p["card_type"], MATCH_ID],
+        metadata={"match_id": MATCH_ID, "prediction_id": p["id"]},
+    ):
+        with langfuse.start_as_current_observation(as_type="tool", name="resolve-from-match-data",
+                                                   input={"card_type": p["card_type"], "t_submit": p["t_submit"], "t_resolve": p["t_resolve"]}) as o:
+            o.update(output={"outcome": p["outcome"]})
+        root.update(output={"outcome": p["outcome"], "correct": correct, "points": p["awarded"]})
+        langfuse.score_current_trace(name="prediction_correct", value=correct, data_type="BOOLEAN")
+    if p.get("trace_id"):   # also score the original submission trace
+        langfuse.create_score(name="prediction_correct", value=1 if correct else 0, trace_id=p["trace_id"], data_type="BOOLEAN",
+                              comment=f"outcome: {p['outcome']}")
 
-            with langfuse.start_as_current_observation(as_type="span", name="feature-summary", input={"replay_time_s": req.replay_time_s}) as obs:
-                features = summarise_features(state)
-                obs.update(output=features)
 
-            with langfuse.start_as_current_observation(as_type="tool", name="modal-simulation", input=features) as obs:
-                sim = run_simulation(features)
-                obs.update(output=sim, level="DEFAULT" if sim["ok"] else "WARNING")
-
-            evidence = {"match_state": state, "features": features, "simulation": sim["scenarios"]}
-            with langfuse.start_as_current_observation(
-                as_type="generation", name="claude-answer", model=MODEL,
-                input={"question": req.question, "evidence": evidence},
-            ) as gen:
-                answer, usage = answer_with_claude(req.question, evidence)
-                gen.update(output=answer, usage_details=usage or None)
-
-            langfuse.score_current_trace(name="simulation_completed", value=sim["ok"], data_type="BOOLEAN")
-            root.update(output={"answer": answer})
-            trace_id = langfuse.get_current_trace_id()
-
+@app.get("/api/session/{sid}/state")
+def state(sid: str):
+    s = _session(sid)
+    m = get_match()
+    t = _now_t(s)
+    feat = _features(t)
+    newly = league.resolve_due(m, sid, t)
+    for p in newly:
+        _trace_resolution(sid, s, p)
+    H = feat["teams"]["Home"]
+    entries = H["opponent_final_third_entries"]
+    board = league.leaderboard(sid)
+    if not any(r["user_id"] == s["user_id"] for r in board):
+        board.append({"user_id": s["user_id"], "name": s["name"], "points": 0, "played": 0, "seeded": 0})
     return {
-        "answer": answer,
-        "evidence": evidence,
-        "simulation_ok": sim["ok"],
-        "session_id": session_id,
-        "trace_id": trace_id,
-        "trace_url": trace_url(trace_id),
+        "clock": m.clock(t), "playing": s["playing"], "speed": s["speed"],
+        "score": m.score(t), "frame": m.frame(t), "recent_events": m.recent_events(t, 6),
+        "insight": {
+            "most_tired": H["most_tired"][:3],
+            "opp_entries": entries,
+            "exposed_side": max(entries, key=entries.get),
+            "width_m": H["width_m"], "line_m": H["defensive_line_m_from_goal"], "attacking": H["attacking"],
+            "note": feat["note"],
+        },
+        "cards": league.offered_cards(m, t, feat),
+        "predictions": league.user_predictions(sid, s["user_id"]),
+        "newly_resolved": newly,
+        "leaderboard": board,
     }
+
+
+@app.post("/api/session/{sid}/ask")
+def ask(sid: str, req: Ask):
+    s = _session(sid)
+    t = _now_t(s)
+    out = agent_ask(get_match(), req.question, t, s["user_id"], sid)
+    langfuse.flush()
+    return out
+
+
+@app.post("/api/session/{sid}/simulate")
+def simulate(sid: str):
+    s = _session(sid)
+    t = _now_t(s)
+    out = agent_simulate(get_match(), t, s["user_id"], sid)
+    langfuse.flush()
+    return out
+
+
+@app.post("/api/session/{sid}/predict")
+def predict(sid: str, req: Predict):
+    s = _session(sid)
+    m = get_match()
+    t = _now_t(s)                        # lock time = server replay time, not client time
+    cards = {c["card_id"]: c for c in league.offered_cards(m, t, _features(t))}
+    card = cards.get(req.card_id)
+    if not card:
+        raise HTTPException(400, "card not available at this replay time")
+    if req.choice not in card["choices"]:
+        raise HTTPException(400, "invalid choice")
+    if any(p["card_type"] == req.card_id and p["status"] == "locked" for p in league.user_predictions(sid, s["user_id"])):
+        raise HTTPException(400, "you already have this card locked in")
+    with langfuse.start_as_current_observation(
+        as_type="span", name="prediction-submitted", input={"question": card["question"], "choice": req.choice},
+    ) as root, propagate_attributes(
+        user_id=s["user_id"], session_id=sid, trace_name="prediction-submitted", tags=["prediction", card["card_id"], MATCH_ID],
+        metadata={"match_id": MATCH_ID, "replay_t": str(round(t, 1)), "card_type": card["type"]},
+    ):
+        trace_id = langfuse.get_current_trace_id()
+        row = league.submit(m, sid, s["user_id"], t, card, req.choice, trace_id)
+        root.update(output={"prediction_id": row["id"], "locked_at": m.clock(t)["label"], "rule": card["rule"],
+                            "resolves_at": m.clock(card["t_resolve"])["label"] if card["t_resolve"] else "next Home substitution"})
+    langfuse.flush()
+    return {**row, "trace_url": trace_url(trace_id)}
 
 
 @app.on_event("shutdown")

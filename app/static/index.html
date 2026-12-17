@@ -87,6 +87,7 @@
   .askbox input::placeholder { color: var(--soft-ink); }
   .mic { width: 58px; height: 58px; border-radius: 50%; background: var(--red); color: var(--cream); display: grid; place-items: center; flex: none; box-shadow: 0 4px 10px rgba(0,0,0,.22); transition: transform .2s var(--ease); }
   .mic:hover { transform: scale(1.05); }
+  .mic { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .mic { position: relative; transition: transform .2s var(--ease), background .25s; }
   .mic .lv { display: none; gap: 4px; align-items: center; height: 26px; }
   .mic .lv i { display: block; width: 4px; height: 6px; border-radius: 2px; background: currentColor; transition: height .08s linear; }
@@ -226,7 +227,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
     <section class="pane on" id="pane-ask" aria-label="Ask">
       <h2 class="band" id="h-ask"></h2>
       <div class="askbox">
-        <input id="q" placeholder="What's going on out there?" autocomplete="off" aria-label="Ask about the match">
+        <input id="q" placeholder="Type, or hold the mic to speak" autocomplete="off" aria-label="Ask about the match">
         <button class="mic" id="mic" aria-label="Ask by voice"></button>
       </div>
       <div class="chips">
@@ -261,7 +262,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
       <h2 class="band" id="h-comm"></h2>
       <div class="patch voice">
         <button id="voice" aria-label="Turn spoken commentary on"></button>
-        <p id="voiceText">Commentary voice is off. Tap to hear key moments as they happen.</p>
+        <p id="voiceText">Commentary is off. Tap to hear the crowd and key moments as they happen.</p>
       </div>
       <ul class="feed" id="feed"></ul>
     </section>
@@ -331,6 +332,57 @@ function say(text) { if (!voiceOn || !("speechSynthesis" in window)) return; con
 const pct = (x) => `${(x * 100).toFixed(0)}%`;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
+
+// ---------- crowd: synthesised terrace noise under the commentary ----------
+// Filtered noise for the murmur, slow swells for chants, a roar for goals and an "ooh" for chances.
+const Crowd = (() => {
+  let ctx = null, bed = null, swell = null, timer = 0;
+  function noiseBuffer(c) {
+    const len = c.sampleRate * 4, b = c.createBuffer(2, len, c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); let last = 0;
+      for (let i = 0; i < len; i++) { last = (last + 0.035 * (Math.random() * 2 - 1)) / 1.035; d[i] = last * 3.2; } }
+    return b;
+  }
+  function voice(c, buf, freq, q) {
+    const src = c.createBufferSource(); src.buffer = buf; src.loop = true; src.playbackRate.value = 0.9 + Math.random() * 0.2;
+    const f = c.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = freq; f.Q.value = q;
+    const g = c.createGain(); g.gain.value = 0;
+    src.connect(f).connect(g).connect(c.destination); src.start();
+    return { g, f };
+  }
+  function start() {
+    if (!ctx) {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const buf = noiseBuffer(ctx);
+      bed = voice(ctx, buf, 700, 0.6);     // the murmur of 20,000 people
+      swell = voice(ctx, buf, 1100, 1.4);  // chants, roars, groans
+    }
+    ctx.resume();
+    bed.g.gain.setTargetAtTime(0.09, ctx.currentTime, 1.2);
+    clearInterval(timer);
+    timer = setInterval(() => { if (Math.random() < 0.35) chant(); }, 6000);
+  }
+  function stop() {
+    if (!ctx) return; clearInterval(timer);
+    bed.g.gain.setTargetAtTime(0, ctx.currentTime, 0.4); swell.g.gain.setTargetAtTime(0, ctx.currentTime, 0.4);
+  }
+  function burst(peak, attack, hold, release, freq) {
+    if (!ctx || ctx.state !== "running") return;
+    const t = ctx.currentTime, g = swell.g.gain;
+    swell.f.frequency.setTargetAtTime(freq, t, 0.2);
+    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(peak, t + attack); g.setValueAtTime(peak, t + attack + hold);
+    g.linearRampToValueAtTime(0, t + attack + hold + release);
+  }
+  const chant = () => burst(0.07, 1.2, 1.5, 2.5, 600 + Math.random() * 300);
+  return {
+    start, stop,
+    goal: () => burst(0.55, 0.25, 2.5, 4.5, 1300),
+    chance: () => burst(0.22, 0.15, 0.6, 1.6, 950),
+    card: () => burst(0.12, 0.3, 0.8, 1.5, 500),
+  };
+})();
+
 // ---------- static chrome ----------
 $("h-ask").innerHTML = stitch("ASK", 6, "#0f1a3a");
 $("h-predict").innerHTML = stitch("PREDICT", 6, "#0f1a3a");
@@ -386,7 +438,11 @@ function render(s) {
   const moments = s.moments;
   if (seenMoments === null) seenMoments = new Set(moments.map((m) => m.id));
   const fresh = moments.filter((m) => !seenMoments.has(m.id)).reverse();
-  fresh.forEach((m) => { seenMoments.add(m.id); say(m.text); });
+  fresh.forEach((m) => {
+    seenMoments.add(m.id);
+    if (voiceOn) (m.kind === "goal" ? Crowd.goal : m.kind === "shot" ? Crowd.chance : m.kind === "card" ? Crowd.card : () => {})();
+    say(m.text);
+  });
   if (fresh.length) dot("comm");
   const fsig = moments.map((m) => m.id).join();
   if (fsig !== lastFeed) {
@@ -415,9 +471,10 @@ $("voice").onclick = () => {
   $("voice").classList.toggle("on", voiceOn);
   $("voice").innerHTML = voiceOn ? ICON.comm : ICON.speakerOff;
   $("voice").setAttribute("aria-label", voiceOn ? "Turn spoken commentary off" : "Turn spoken commentary on");
-  $("voiceText").textContent = voiceOn ? "Commentary voice is on. Key moments are read out as they happen." : "Commentary voice is off. Tap to hear key moments as they happen.";
+  $("voiceText").textContent = voiceOn ? "Commentary and crowd are on. Key moments are read out as they happen." : "Commentary is off. Tap to hear the crowd and key moments as they happen.";
   if (voiceOn) say(S?.moments?.[0]?.text || "Commentary is on.");
   else if ("speechSynthesis" in window) speechSynthesis.cancel();
+  voiceOn ? Crowd.start() : Crowd.stop();
 };
 
 // ---------- ask ----------
@@ -503,6 +560,7 @@ let meter = null;
 async function startMeter() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (!$("mic").classList.contains("live") || meter) { stream.getTracks().forEach((t) => t.stop()); return; }
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const an = ctx.createAnalyser(); an.fftSize = 256; an.smoothingTimeConstant = .6;
     ctx.createMediaStreamSource(stream).connect(an);
@@ -524,25 +582,49 @@ function stopMeter() {
   cancelAnimationFrame(meter.raf); meter.stream.getTracks().forEach((t) => t.stop()); meter.ctx.close(); meter = null;
   $("mic").querySelectorAll(".lv i").forEach((b) => b.style.height = "");
 }
-function micOff() { $("mic").classList.remove("live", "speaking"); $("q").classList.remove("listening"); $("q").placeholder = "What's going on out there?"; $("mic").setAttribute("aria-label", "Ask by voice"); stopMeter(); }
+function micOff() { $("mic").classList.remove("live", "speaking"); $("q").classList.remove("listening"); $("q").placeholder = "Type, or hold the mic to speak"; $("mic").setAttribute("aria-label", "Hold to ask by voice"); stopMeter(); }
 if (!SR) { $("mic").addEventListener("click", () => { toast("Voice input isn't available in this browser. Type your question instead."); $("q").focus(); }); }
 else {
-  const rec = new SR(); rec.lang = "en-GB"; rec.interimResults = true;
-  let listening = false;
+  // push-to-talk: hold the mic while you speak, let go to send
+  const rec = new SR(); rec.lang = "en-GB"; rec.interimResults = true; rec.continuous = true;
+  let holding = false, running = false, heard = "", downAt = 0;
   rec.onresult = (e) => {
-    const r = e.results[e.results.length - 1], text = r[0].transcript;
-    $("q").value = text;
-    if (r.isFinal) { rec.stop(); ask(text.trim()); }
+    heard = [...e.results].map((r) => r[0].transcript).join(" ").trim();
+    $("q").value = heard;
   };
-  rec.onerror = (e) => { if (e.error !== "aborted") toast(e.error === "not-allowed" ? "Allow the microphone to ask by voice." : "Didn't catch that. Try again or type it."); };
-  rec.onend = () => { listening = false; micOff(); };
-  $("mic").onclick = () => {
-    if (listening) { rec.stop(); return; }
-    listening = true; $("q").value = ""; $("q").placeholder = "Listening…"; $("q").classList.add("listening");
-    $("mic").classList.add("live"); $("mic").setAttribute("aria-label", "Stop listening");
-    try { rec.start(); } catch {}
+  rec.onerror = (e) => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") { holding = false; toast("Allow the microphone to ask by voice."); }
+  };
+  rec.onend = () => {
+    running = false;
+    if (holding) { try { rec.start(); running = true; } catch {} return; }  // browser stopped early: keep listening while held
+    micOff();
+    if (heard) ask(heard);
+    else if (Date.now() - downAt < 400) toast("Hold the mic while you speak, then let go.");
+  };
+  const press = (e) => {
+    e.preventDefault();
+    if (holding) return;
+    holding = true; heard = ""; downAt = Date.now();
+    $("q").value = ""; $("q").placeholder = "Listening… let go to send"; $("q").classList.add("listening");
+    $("mic").classList.add("live"); $("mic").setAttribute("aria-label", "Release to send");
+    if (!running) { try { rec.start(); running = true; } catch {} }
     startMeter();
   };
+  const release = () => {
+    if (!holding) return;
+    holding = false;
+    stopMeter(); $("mic").classList.remove("speaking");
+    if (running) rec.stop(); else { micOff(); if (heard) ask(heard); }
+  };
+  const mic = $("mic");
+  mic.setAttribute("aria-label", "Hold to ask by voice");
+  mic.addEventListener("pointerdown", (e) => { mic.setPointerCapture?.(e.pointerId); press(e); });
+  mic.addEventListener("pointerup", release);
+  mic.addEventListener("pointercancel", release);
+  mic.addEventListener("contextmenu", (e) => e.preventDefault());
+  mic.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) press(e); });
+  mic.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") release(); });
 }
 
 // ---------- boot: loader ring, knit the word, kick off ----------

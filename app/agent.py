@@ -18,6 +18,7 @@ import re
 
 from app.tracing import langfuse, propagate_attributes, trace_url
 from app.match import MATCH_ID, Match
+from app.player_stats import busiest_players, player_stats, resolve_players
 from app.scenarios import build_scenarios, run_on_modal
 
 MODEL = os.getenv("VIEW_MODEL", "claude-sonnet-5-5")
@@ -28,6 +29,7 @@ Answer in at most 3 short sentences, spoken style, no markdown.
 Use ONLY the evidence JSON. Quote 1-3 concrete numbers from it (minutes, percentages, metres, counts, probabilities).
 Players are anonymous: call them by their label, e.g. "Home 7".
 "Workload drop" is a fatigue proxy (running rate vs the player's own earlier rate) - never call it an injury or medical fact.
+Player event stats compare the last 10 minutes with that player's own earlier rate ("about 3x usual"); use them to explain why a named player looks off, e.g. many more challenges or lost duels than usual. Shirt numbers map to labels, e.g. "number 8" is "Home 8".
 Simulation results are estimates from 100,000 rollouts; say "about" and compare scenarios when relevant.
 If the evidence cannot answer, say what you can see instead."""
 
@@ -79,6 +81,13 @@ def rule_based_answer(ev: dict) -> str:
     entries = T["opponent_entries_into_our_final_third_by_channel"]
     side = max(entries, key=entries.get)
     parts = [f"At {ev['clock']} it's {ev['score']['Home']}-{ev['score']['Away']}."]
+    for p in ev.get("named_players") or []:
+        if p and p.get("on_pitch") and p["standouts"]:
+            parts.append(f"{p['player']}: " + "; ".join(p["standouts"]) + ".")
+        elif p and p.get("on_pitch"):
+            parts.append(f"{p['player']} looks close to his usual numbers over the last 10 minutes.")
+        elif p:
+            parts.append(f"{p['player']} isn't on the pitch right now.")
     if tired:
         parts.append(f"{tired['player']} has the biggest workload drop, {tired['workload_drop_pct']}% below their earlier running rate.")
     parts.append(f"The opponent got into our final third most on the {side} ({entries[side]} times in {ev['window_minutes']} minutes).")
@@ -133,6 +142,14 @@ def ask(match: Match, question: str, t: float, user_id: str, session_id: str, te
             feat, scenarios = build_scenarios(match, t, team)
             o.update(output={k: v for k, v in feat["teams"][team].items() if k != "players"})
 
+        with langfuse.start_as_current_observation(as_type="retriever", name="player-stats", input={"question": question, "replay_t": t}) as o:
+            named = resolve_players(match, question)
+            players = {
+                "named_players": [player_stats(match, lbl, t) for lbl in named],
+                "standing_out": {"Home": busiest_players(match, t, "Home"), "Away": busiest_players(match, t, "Away")} if not named else None,
+            }
+            o.update(output=players, metadata={"resolved": named})
+
         with langfuse.start_as_current_observation(as_type="span", name="route-question", input={"question": question}) as o:
             needs_sim = any(w in question.lower() for w in FORECAST_WORDS)
             o.update(output={"needs_forecast": needs_sim, "rule": "keyword match on forecast words"})
@@ -148,6 +165,10 @@ def ask(match: Match, question: str, t: float, user_id: str, session_id: str, te
             langfuse.score_current_trace(name="simulation_completed", value=sim["ok"], data_type="BOOLEAN")
 
         ev = compact_evidence(match, t, team, feat, sim)
+        if players["named_players"]:
+            ev["named_players"] = players["named_players"]
+        else:
+            ev["players_standing_out_last_10_min"] = players["standing_out"]
         source = "claude"
         if os.getenv("ANTHROPIC_API_KEY"):
             with langfuse.start_as_current_observation(
